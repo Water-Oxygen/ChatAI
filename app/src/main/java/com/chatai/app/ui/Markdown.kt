@@ -235,7 +235,9 @@ fun MarkdownText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    streaming: Boolean = false
+    streaming: Boolean = false,
+    animStyle: String = "dots",
+    animSpeed: Float = 1f
 ) {
     val blocks = remember(text) { parseMarkdown(text) }
     val linkColor = MaterialTheme.colorScheme.primary
@@ -308,11 +310,22 @@ fun MarkdownText(
             }
         }
         if (streaming) {
-            Text(
-                text = "▍",
-                style = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.padding(start = 1.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 1.dp, top = 1.dp)
+            ) {
+                GenerationAnimation(
+                    styleId = animStyle,
+                    speed = animSpeed,
+                    size = 18.dp
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "正在生成",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

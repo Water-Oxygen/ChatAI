@@ -906,8 +906,12 @@ private fun MessageItem(
             }
 
             if (msg.content.isNotBlank()) {
-                val display = if (isStreaming) msg.content + "▍" else msg.content
-                MarkdownText(text = display)
+                MarkdownText(
+                    text = msg.content,
+                    streaming = isStreaming,
+                    animStyle = animStyle,
+                    animSpeed = animSpeed
+                )
             } else if (isStreaming) {
                 Row(
                     modifier = Modifier
