@@ -480,10 +480,6 @@ class AppState(context: Context) {
             return
         }
         val text = TextFiles.decode(bytes)
-        if (text == null) {
-            toast("暂不支持该文件：目前只能读取纯文本（txt、md、csv、json、代码等）和图片，PDF、Word、Excel、压缩包等二进制文件请先转成文本")
-            return
-        }
         addPendingFile(name, text)
     }
 

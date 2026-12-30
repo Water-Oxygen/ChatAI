@@ -4,7 +4,6 @@ import com.chatai.app.util.TextFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.Charset
@@ -21,16 +20,14 @@ class TextFilesTest {
     }
 
     @Test
-    fun rejectsBinaryFiles() {
-        // PDF
-        assertNull(TextFiles.decode("%PDF-1.7\n%âãÏÓ\n1 0 obj\n<< /Type /Catalog >>".toByteArray(Charsets.ISO_8859_1)))
-        // docx / zip
-        assertNull(TextFiles.decode(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00)))
-        // 随机二进制
+    fun neverRejectsOtherFiles() {
+        // PDF、二进制等不再被拦截，直接解码交给模型
+        assertNotNull(TextFiles.decode("%PDF-1.4\n1 0 obj\nstream\nBT (Hello) Tj ET\nendstream".toByteArray(Charsets.ISO_8859_1)))
+        assertNotNull(TextFiles.decode(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00)))
         val random = ByteArray(512) { i -> ((i * 37 + 11) % 256).toByte() }
-        assertNull(TextFiles.decode(random))
-        // 只有控制字符
-        assertNull(TextFiles.decode(ByteArray(64) { 0x01 }))
+        assertNotNull(TextFiles.decode(random))
+        // 空内容返回空串
+        assertEquals("", TextFiles.decode(ByteArray(0)))
     }
 
     @Test
