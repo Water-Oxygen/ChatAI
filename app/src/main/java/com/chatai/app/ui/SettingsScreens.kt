@@ -83,6 +83,7 @@ fun SettingsPage(
 ) {
     var confirmAction by remember { mutableStateOf<DataAction?>(null) }
     var customColorOpen by remember { mutableStateOf(false) }
+    var logSheetOpen by remember { mutableStateOf(false) }
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) state.pickBackground(uri)
@@ -474,6 +475,36 @@ fun SettingsPage(
                 )
             }
 
+            // ---------- 开发人员选项 ----------
+            SettingsSection("开发人员选项") {
+                SettingsSwitchRow(
+                    title = "显示 AI 搜索了什么",
+                    subtitle = "在聊天中显示搜索过程、关键词、参考网页与是否打开网页；关闭后隐藏这些提示",
+                    checked = settings.showSearchInfo,
+                    onCheckedChange = { on ->
+                        state.updateSettings { it.copy(showSearchInfo = on) }
+                        state.toast(if (on) "已开启搜索详情显示" else "已关闭搜索详情显示")
+                    }
+                )
+                SectionDivider()
+                SettingsSwitchRow(
+                    title = "记录诊断日志",
+                    subtitle = "记录联网搜索、网页抓取与接口错误，便于排查问题；日志只保存在本机，不含 API Key",
+                    checked = settings.devLogging,
+                    onCheckedChange = { on ->
+                        state.updateSettings { it.copy(devLogging = on) }
+                        state.toast(if (on) "已开启诊断日志" else "已关闭诊断日志")
+                    }
+                )
+                SectionDivider()
+                SettingsClickRow(
+                    icon = AppIcons.Download,
+                    title = "导出日志",
+                    subtitle = "查看、分享或保存诊断日志，排查搜索与接口问题",
+                    onClick = { logSheetOpen = true }
+                )
+            }
+
             // ---------- 关于 ----------
             SettingsSection("关于") {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -556,6 +587,10 @@ fun SettingsPage(
             onDismiss = { confirmAction = null }
         )
         null -> Unit
+    }
+
+    if (logSheetOpen) {
+        DiagLogSheet(state = state, onDismiss = { logSheetOpen = false })
     }
 
     if (customColorOpen) {

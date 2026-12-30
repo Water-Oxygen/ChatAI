@@ -89,6 +89,31 @@ class Store(context: Context) {
                             )
                         }
                     }
+                    val search = m.optJSONObject("search")?.let { so ->
+                        val queries = mutableListOf<String>()
+                        val qa = so.optJSONArray("queries") ?: JSONArray()
+                        for (k in 0 until qa.length()) queries.add(qa.optString(k))
+                        val hits = mutableListOf<SearchHit>()
+                        val ha = so.optJSONArray("hits") ?: JSONArray()
+                        for (k in 0 until ha.length()) {
+                            val ho = ha.optJSONObject(k) ?: continue
+                            hits.add(
+                                SearchHit(
+                                    title = ho.optString("title"),
+                                    url = ho.optString("url"),
+                                    snippet = ho.optString("snippet"),
+                                    opened = ho.optBoolean("opened", false)
+                                )
+                            )
+                        }
+                        SearchTrace(
+                            queries = queries,
+                            hits = hits,
+                            openedPages = so.optInt("openedPages", 0),
+                            elapsedMs = so.optLong("elapsedMs", 0),
+                            note = so.optString("note", "")
+                        )
+                    }
                     msgs.add(
                         ChatMessage(
                             id = m.optString("id"),
@@ -100,7 +125,8 @@ class Store(context: Context) {
                             createdAt = m.optLong("createdAt"),
                             durationMs = m.optLong("durationMs"),
                             error = if (m.has("error") && !m.isNull("error")) m.optString("error") else null,
-                            history = history
+                            history = history,
+                            search = search
                         )
                     )
                 }
@@ -133,6 +159,23 @@ class Store(context: Context) {
                     put("createdAt", m.createdAt)
                     put("durationMs", m.durationMs)
                     if (m.error != null) put("error", m.error)
+                    val sc = m.search
+                    if (sc != null) put("search", JSONObject().apply {
+                        put("queries", JSONArray().apply { sc.queries.forEach { put(it) } })
+                        put("hits", JSONArray().apply {
+                            sc.hits.forEach { h ->
+                                put(JSONObject().apply {
+                                    put("title", h.title)
+                                    put("url", h.url)
+                                    put("snippet", h.snippet)
+                                    put("opened", h.opened)
+                                })
+                            }
+                        })
+                        put("openedPages", sc.openedPages)
+                        put("elapsedMs", sc.elapsedMs)
+                        put("note", sc.note)
+                    })
                     put("images", JSONArray().apply { m.images.forEach { put(it) } })
                     put("history", JSONArray().apply {
                         m.history.forEach { v ->
@@ -217,7 +260,9 @@ class Store(context: Context) {
                 autoMemory = o.optBoolean("autoMemory", true),
                 autoCompress = o.optBoolean("autoCompress", true),
                 generationAnim = o.optString("generationAnim", s.generationAnim),
-                generationAnimSpeed = o.optDouble("generationAnimSpeed", 1.0).toFloat()
+                generationAnimSpeed = o.optDouble("generationAnimSpeed", 1.0).toFloat(),
+                showSearchInfo = o.optBoolean("showSearchInfo", s.showSearchInfo),
+                devLogging = o.optBoolean("devLogging", s.devLogging)
             )
         }.getOrDefault(s)
     }
@@ -234,6 +279,8 @@ class Store(context: Context) {
             put("autoCompress", s.autoCompress)
             put("generationAnim", s.generationAnim)
             put("generationAnimSpeed", s.generationAnimSpeed.toDouble())
+            put("showSearchInfo", s.showSearchInfo)
+            put("devLogging", s.devLogging)
         }.toString()).apply()
     }
 

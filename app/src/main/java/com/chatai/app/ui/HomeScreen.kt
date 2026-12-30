@@ -107,6 +107,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.chatai.app.AppState
 import com.chatai.app.data.ChatMessage
+import com.chatai.app.data.SearchTrace
 import com.chatai.app.util.Images
 import com.chatai.app.util.TextFiles
 import kotlinx.coroutines.flow.first
@@ -135,6 +136,7 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var versionTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var traceTarget by remember { mutableStateOf<SearchTrace?>(null) }
     var attachmentOpen by remember { mutableStateOf(false) }
     var sketchOpen by remember { mutableStateOf(false) }
     var personaOpen by remember { mutableStateOf(false) }
@@ -275,7 +277,9 @@ fun HomeScreen(
                             onDelete = { deleteTarget = msg },
                             onVersions = { versionTarget = msg },
                             onPreview = { previewImage = it },
-                            onPreviewFile = { previewFile = it }
+                            onPreviewFile = { previewFile = it },
+                            showSearchInfo = state.settings.showSearchInfo,
+                            onShowSearch = { traceTarget = it }
                         )
                     }
                 }
@@ -283,7 +287,7 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
-            visible = state.searching,
+            visible = state.searching && state.settings.showSearchInfo,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -363,6 +367,10 @@ fun HomeScreen(
                 }
             }
         )
+    }
+
+    traceTarget?.let { trace ->
+        SearchTraceDialog(trace = trace, onDismiss = { traceTarget = null })
     }
 
     // 图片大图预览
@@ -602,7 +610,11 @@ private fun HomeTopBar(
                 }
             }
             val subtitle = when {
-                state.searching -> if (state.openingPages) "正在打开网页查看…" else "正在搜索网页…"
+                state.searching -> when {
+                    !state.settings.showSearchInfo -> "正在回复…"
+                    state.openingPages -> "正在打开网页查看…"
+                    else -> "正在搜索网页…"
+                }
                 state.streaming -> "正在回复…"
                 state.currentModel != null -> {
                     val m = state.currentModel!!
@@ -830,6 +842,243 @@ private fun EmptyState(
     }
 }
 
+/** 助手消息下方的搜索摘要条：点击查看 AI 搜索了什么 */
+@Composable
+private fun SearchTraceChip(trace: SearchTrace, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val summary = when {
+        trace.note.isNotBlank() -> "联网搜索未获取到结果"
+        trace.hits.isEmpty() -> "已联网搜索，但没有检索到网页"
+        else -> buildString {
+            append("已联网搜索 · ${trace.hits.size} 个网页")
+            if (trace.openedPages > 0) append(" · 打开 ${trace.openedPages} 个网页")
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                AppIcons.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val keywords = trace.queries.joinToString(" · ")
+                if (keywords.isNotBlank()) {
+                    Text(
+                        text = "关键词：$keywords",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/** 联网搜索详情：关键词、结果列表与是否打开正文 */
+@Composable
+private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            AppIcons.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "AI 搜索了什么",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = buildString {
+                                append("关键词 ${trace.queries.size} 组 · 网页 ${trace.hits.size} 个")
+                                if (trace.openedPages > 0) append(" · 打开 ${trace.openedPages} 个")
+                                if (trace.elapsedMs > 0) append(" · 耗时 ${formatElapsed(trace.elapsedMs)}")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AppIconButton(
+                        icon = AppIcons.Close,
+                        contentDescription = "关闭",
+                        onClick = onDismiss,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 34.dp,
+                        iconSize = 18.dp
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (trace.queries.isNotEmpty()) {
+                        Text(
+                            "搜索关键词",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            trace.queries.forEach { q ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        q,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    if (trace.note.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    AppIcons.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    trace.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (trace.hits.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                    }
+                    if (trace.hits.isNotEmpty()) {
+                        Text(
+                            "参考网页",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            trace.hits.forEachIndexed { index, hit ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.Top) {
+                                            Text(
+                                                "${index + 1}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.width(20.dp)
+                                            )
+                                            Text(
+                                                hit.title.ifBlank { "未命名网页" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (hit.opened) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                                ) {
+                                                    Text(
+                                                        "已读正文",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (hit.snippet.isNotBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                hit.snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            hit.url,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MessageItem(
     msg: ChatMessage,
@@ -846,7 +1095,9 @@ private fun MessageItem(
     onPreviewFile: (TextFiles.FilePart) -> Unit,
     modifier: Modifier = Modifier,
     animStyle: String = "dots",
-    animSpeed: Float = 1f
+    animSpeed: Float = 1f,
+    showSearchInfo: Boolean = true,
+    onShowSearch: (SearchTrace) -> Unit = {}
 ) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -992,6 +1243,12 @@ private fun MessageItem(
                 }
             }
             Spacer(Modifier.height(8.dp))
+
+            val trace = msg.search
+            if (showSearchInfo && trace != null) {
+                SearchTraceChip(trace = trace, onClick = { onShowSearch(trace) })
+                Spacer(Modifier.height(8.dp))
+            }
 
             if (msg.reasoning.isNotBlank()) {
                 ReasoningBlock(
@@ -1757,6 +2014,9 @@ private fun Composer(
         }
     }
 }
+
+private fun formatElapsed(ms: Long): String =
+    if (ms < 1000) "${ms} 毫秒" else "%.1f 秒".format(Locale.CHINA, ms / 1000f)
 
 private fun formatDuration(ms: Long): String = when {
     ms < 1000 -> "${ms} 毫秒"

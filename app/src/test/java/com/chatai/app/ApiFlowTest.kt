@@ -61,6 +61,7 @@ class ApiFlowTest {
         private val running = java.util.concurrent.atomic.AtomicBoolean(true)
         val port: Int get() = socket.localPort
         @Volatile var lastSystemPrompt: String = ""
+        @Volatile var lastMessagesText: String = ""
         val requests = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
 
         init {
@@ -107,7 +108,10 @@ class ApiFlowTest {
                 val isStream = req.optBoolean("stream", false)
                 val messages = req.getJSONArray("messages")
                 val first = messages.getJSONObject(0).optString("content")
-                if (isStream) lastSystemPrompt = first
+                if (isStream) {
+                    lastSystemPrompt = first
+                    lastMessagesText = messages.toString()
+                }
                 counter.incrementAndGet()
                 val n = counter.get()
                 if (isStream) {
@@ -561,17 +565,31 @@ class ApiFlowTest {
             state.sendMessage("周末带孩子去哪玩比较好？")
             waitIdle(state)
             assertFalse("搜索应已结束", state.searching)
-            assertEquals("应使用模型生成的搜索词", listOf("杭州 周末 好去处", "杭州 周末 天气"), captured)
+            assertEquals("应使用模型生成的搜索词", setOf("杭州 周末 好去处", "杭州 周末 天气"), captured.toSet())
+            assertEquals("应对每个关键词各搜索一次", 2, captured.size)
             assertFalse("不应直接拿用户原话去搜", captured.contains("周末带孩子去哪玩比较好？"))
             val queryRequests = synchronized(server.requests) {
                 server.requests.count { it.toString().contains("联网搜索助手") }
             }
             assertTrue("应调用模型判断是否需要搜索: $queryRequests", queryRequests >= 1)
-            assertTrue("搜索结果应注入系统提示词", server.lastSystemPrompt.contains("杭州 周末 好去处"))
-            assertTrue("搜索结果应注入系统提示词", server.lastSystemPrompt.contains("example.com"))
+            assertTrue("搜索结果应发给模型", server.lastMessagesText.contains("杭州 周末 好去处"))
+            assertTrue("搜索结果应发给模型", server.lastMessagesText.contains("example.com"))
             assertEquals("模型要求打开网页时应抓取搜索结果正文", 2, opened.size)
-            assertTrue("网页正文应注入系统提示词", server.lastSystemPrompt.contains("西湖适合周末带孩子散步"))
+            assertTrue("网页正文应发给模型", server.lastMessagesText.contains("西湖适合周末带孩子散步"))
+            assertTrue("搜索资料应紧贴问题作为最后一条消息", server.lastMessagesText.contains("不要声称自己没有搜索工具"))
             assertTrue(state.messages.last().content.contains("流式输出"))
+            // 搜索记录随消息保存，用于在聊天中显示“AI 搜索了什么”
+            val trace = state.messages.last().search
+            assertTrue("应保存搜索记录", trace != null)
+            assertEquals(setOf("杭州 周末 好去处", "杭州 周末 天气"), trace!!.queries.toSet())
+            assertEquals(2, trace.hits.size)
+            assertEquals(2, trace.openedPages)
+            assertTrue(trace.hits.all { it.opened })
+            // 重新加载后搜索记录仍然保留
+            val reloaded = AppState(ctx)
+            val persistedTrace = reloaded.messages.last().search
+            assertTrue("搜索记录应随对话持久化", persistedTrace != null)
+            assertEquals(2, persistedTrace!!.hits.size)
         } finally {
             server.stop()
         }
@@ -648,8 +666,78 @@ class ApiFlowTest {
             waitIdle(state)
             assertEquals(listOf("水的沸点"), captured)
             assertEquals("模型说不需要打开网页时不应抓取正文", 0, opened)
-            assertTrue("搜索摘要应注入系统提示词", server.lastSystemPrompt.contains("标准大气压下是 100℃"))
-            assertFalse("不应注入网页正文", server.lastSystemPrompt.contains("不应出现的网页正文"))
+            assertTrue("搜索摘要应发给模型", server.lastMessagesText.contains("标准大气压下是 100℃"))
+            assertFalse("不应注入网页正文", server.lastMessagesText.contains("不应出现的网页正文"))
+            assertTrue(state.messages.last().content.contains("流式输出"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun devLoggingRecordsSearchDetails() {
+        val server = startServer(AtomicInteger(0))
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            com.chatai.app.util.DiagLog.clear(ctx)
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "secret-key",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false, devLogging = true) }
+            state.searchExecutor = { q, _ ->
+                listOf(WebSearch.Result("标题：$q", "https://example.com/${q.hashCode()}", "摘要：$q"))
+            }
+            state.pageFetcher = { _, _ -> "这是抓取到的网页正文内容，用来验证日志是否记录了打开网页与注入结果。" }
+            state.sendMessage("周末带孩子去哪玩比较好？")
+            waitIdle(state)
+            val log = state.readDiagLog()
+            assertTrue("应记录了搜索规划: $log", log.contains("搜索规划"))
+            assertTrue("应记录搜索关键词", log.contains("关键词="))
+            assertTrue("应记录搜索返回结果", log.contains("返回 1 条"))
+            assertTrue("应记录打开网页", log.contains("已打开"))
+            assertTrue("应记录注入信息", log.contains("注入"))
+            assertFalse("日志不应记录 API Key", log.contains("secret-key"))
+            state.clearDiagLog()
+            assertTrue("清空后日志应为空", state.readDiagLog().isBlank())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun emptySearchTellsModelAndUser() {
+        val server = startServer(AtomicInteger(0))
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            state.searchExecutor = { _, _ -> emptyList() }
+            state.pageFetcher = { _, _ -> null }
+            state.sendMessage("2026最强开源大模型是什么？")
+            waitIdle(state)
+            assertTrue("应提示用户没有搜索到结果", state.toastMessage.orEmpty().contains("没有找到相关结果"))
+            assertTrue(
+                "应明确告诉模型没有检索到结果",
+                server.lastMessagesText.contains("没有获取到任何有效网页结果")
+            )
             assertTrue(state.messages.last().content.contains("流式输出"))
         } finally {
             server.stop()

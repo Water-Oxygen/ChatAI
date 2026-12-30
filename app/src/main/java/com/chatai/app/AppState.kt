@@ -15,9 +15,12 @@ import com.chatai.app.data.MemoryItem
 import com.chatai.app.data.MessageVersion
 import com.chatai.app.data.ModelProfile
 import com.chatai.app.data.PendingFile
+import com.chatai.app.data.SearchHit
+import com.chatai.app.data.SearchTrace
 import com.chatai.app.data.Store
 import com.chatai.app.data.StreamHandle
 import com.chatai.app.data.normalizeBaseUrl
+import com.chatai.app.util.DiagLog
 import com.chatai.app.util.Export
 import com.chatai.app.util.Images
 import com.chatai.app.util.TextFiles
@@ -561,8 +564,7 @@ class AppState(context: Context) {
     private fun buildSystemPrompt(
         profile: ModelProfile,
         summary: String = "",
-        persona: String = "",
-        searchContext: String = ""
+        persona: String = ""
     ): String = buildString {
         if (profile.systemPrompt.isNotBlank()) {
             append(profile.systemPrompt.trim()).append("\n\n")
@@ -580,9 +582,6 @@ class AppState(context: Context) {
             append("以下是本次对话较早内容的摘要，请结合它继续回答：\n")
             append(summary.trim()).append("\n\n")
         }
-        if (searchContext.isNotBlank()) {
-            append(searchContext.trim()).append("\n\n")
-        }
         append("当前日期：").append(SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date()))
     }
 
@@ -596,7 +595,7 @@ class AppState(context: Context) {
         searchContext: String = ""
     ): List<ChatTurn> {
         val turns = mutableListOf<ChatTurn>()
-        turns.add(ChatTurn("system", buildSystemPrompt(profile, summary, persona, searchContext)))
+        turns.add(ChatTurn("system", buildSystemPrompt(profile, summary, persona)))
         history.forEachIndexed { idx, m ->
             if (idx < summaryCount) return@forEachIndexed
             if (m.id == excludeId) return@forEachIndexed
@@ -607,6 +606,10 @@ class AppState(context: Context) {
                 if (m.content.isBlank() && m.images.isEmpty()) return@forEachIndexed
                 turns.add(ChatTurn("user", m.content, m.images))
             }
+        }
+        if (searchContext.isNotBlank()) {
+            // 联网资料作为最后一条 user 消息紧贴当前问题注入，避免被模型或接口中转忽略
+            turns.add(ChatTurn("user", searchContext.trim()))
         }
         return turns
     }
@@ -651,7 +654,7 @@ class AppState(context: Context) {
             append("用户当前问题：").append(question.take(500))
         }
         val system = "你是联网搜索助手。请判断：要准确回答用户当前问题，是否需要联网搜索最新信息或你自己不确定的信息。" +
-            "需要搜索时，根据问题与对话上下文提炼 1 到 3 组最适合在必应搜索的关键词，追问时补全指代对象，不要照抄原句；" +
+            "需要搜索时，根据问题与对话上下文提炼 1 到 3 组最适合在网上搜索的关键词，追问时补全指代对象，不要照抄原句，涉及国外产品、人物或事件时优先使用英文关键词；" +
             "并判断是否需要打开搜索结果中的网页阅读正文：问题涉及新闻、具体数据、教程步骤、原文细节、对比评测或需要准确引用时填「需要」，" +
             "只需简单事实、常识或看搜索摘要就能回答时填「不需要」。" +
             "严格按以下格式输出，不要编号、引号、解释或输出其他内容：\n" +
@@ -662,12 +665,25 @@ class AppState(context: Context) {
             "如果不需要搜索，只输出一行：搜索：不需要"
         // 决策不需要思考模式，避免返回大段推理内容
         val queryModel = model.copy(thinkingEnabled = false, searchEnabled = false)
-        val raw = ChatApi.complete(
-            queryModel,
-            listOf(ChatTurn("system", system), ChatTurn("user", context)),
-            maxTokens = 160
+        val raw = try {
+            ChatApi.complete(
+                queryModel,
+                listOf(ChatTurn("system", system), ChatTurn("user", context)),
+                maxTokens = 160
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logDiag("搜索规划", "接口调用失败（模型=${model.modelId}）：${e.message ?: e.javaClass.simpleName}")
+            throw e
+        }
+        val decision = WebSearch.parseDecision(raw, question)
+        logDiag(
+            "搜索规划",
+            "模型=${model.modelId} 原始输出=${raw.replace("\n", " / ").take(400)} => 需要搜索=${decision.needSearch} " +
+                "关键词=${decision.queries.joinToString(" | ")} 打开网页=${decision.openPages}"
         )
-        return WebSearch.parseDecision(raw, question)
+        return decision
     }
 
     /** 联网流程：由模型决定是否搜索、用什么词搜；需要时打开网页读取正文，结果注入系统提示词后开始生成 */
@@ -705,6 +721,8 @@ class AppState(context: Context) {
         openingPages = false
         searchJob = scope.launch {
             var ctx = ""
+            var trace: SearchTrace? = null
+            val startedAt = System.currentTimeMillis()
             try {
                 // 1. 由模型决定是否搜索、用什么词搜、要不要打开网页看正文；失败时回退到用原话搜索
                 val plan = try {
@@ -716,40 +734,71 @@ class AppState(context: Context) {
                 }
                 if (seq != searchSeq) return@launch
                 if (!plan.needSearch || plan.queries.isEmpty()) {
+                    logDiag("搜索", "AI 判断无需联网搜索，直接回答（耗时 ${System.currentTimeMillis() - startedAt}ms）")
                     return@launch
                 }
                 searchingQuery = plan.queries.joinToString(" · ").take(60)
+                logDiag("搜索", "关键词=${plan.queries.joinToString(" | ")} 打开网页=${plan.openPages}")
 
-                // 2. 用生成的搜索词在本地搜索，合并去重
+                // 2. 并行用生成的搜索词搜索（必应 + 百度），合并去重
                 val all = mutableListOf<WebSearch.Result>()
                 val seen = mutableSetOf<String>()
                 var lastError: String? = null
-                for (q in plan.queries) {
-                    if (seq != searchSeq) return@launch
-                    try {
-                        val results = searchExecutor(q, 5)
+                val outcomes = coroutineScope {
+                    plan.queries.map { q ->
+                        async {
+                            try {
+                                val results = searchExecutor(q, 5)
+                                Triple(q, results, null as String?)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                Triple(q, emptyList<WebSearch.Result>(), e.message ?: "请检查网络")
+                            }
+                        }
+                    }.awaitAll()
+                }
+                if (seq != searchSeq) return@launch
+                for ((q, results, err) in outcomes) {
+                    if (err != null) {
+                        lastError = err
+                        logDiag("搜索", "「$q」失败：$err")
+                    } else {
+                        logDiag(
+                            "搜索",
+                            "「$q」返回 ${results.size} 条：" + results.joinToString("；") { "${it.title} | ${it.url}" }
+                        )
                         results.forEach { r -> if (seen.add(r.url)) all.add(r) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        lastError = e.message ?: "请检查网络"
                     }
                 }
                 if (all.isEmpty()) {
-                    if (lastError != null && seq == searchSeq) toast("联网搜索失败：$lastError")
+                    if (seq == searchSeq) {
+                        if (lastError != null) toast("联网搜索失败：$lastError")
+                        else toast("联网搜索没有找到相关结果")
+                        // 明确告诉模型这次没有检索到结果，避免模型反过来抱怨没有搜索工具
+                        ctx = WebSearch.formatNoResult(plan.queries, lastError)
+                        trace = SearchTrace(
+                            queries = plan.queries,
+                            openedPages = 0,
+                            elapsedMs = System.currentTimeMillis() - startedAt,
+                            note = if (lastError != null) "搜索失败：$lastError" else "没有搜索到相关结果"
+                        )
+                        logDiag("搜索", "全部关键词均无结果，失败=$lastError")
+                    }
                     return@launch
                 }
 
                 // 3. 模型认为需要打开网页时，抓取靠前的几个网页正文，提升信息完整度
                 var results: List<WebSearch.Result> = all
-                if (plan.openPages && all.isNotEmpty()) {
+                var openedCount = 0
+                if (plan.openPages) {
                     val pages = all.take(MAX_SEARCH_PAGES)
                     openingPages = true
                     val contents = coroutineScope {
                         pages.map { r ->
                             async {
                                 try {
-                                    withTimeoutOrNull(7000) { pageFetcher(r.url, 1600) }
+                                    withTimeoutOrNull(8000) { pageFetcher(r.url, 3000) }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Throwable) {
@@ -760,17 +809,65 @@ class AppState(context: Context) {
                     }
                     if (seq != searchSeq) return@launch
                     openingPages = false
+                    pages.forEachIndexed { i, r ->
+                        val body = contents[i]
+                        if (body.isNullOrBlank()) {
+                            logDiag("网页", "打开失败或内容过短：${r.title} | ${r.url}")
+                        } else {
+                            openedCount++
+                            logDiag("网页", "已打开：${r.title} | ${r.url} | 正文 ${body.length} 字")
+                        }
+                    }
                     val opened = pages.mapIndexed { i, r ->
                         val body = contents[i]
                         if (body.isNullOrBlank()) r else r.copy(content = body)
                     }
                     results = opened + all.drop(pages.size)
                 }
-                ctx = WebSearch.formatContext(plan.queries, results.take(10))
+                val picked = results.take(10)
+                ctx = WebSearch.formatContext(plan.queries, picked)
+                val elapsed = System.currentTimeMillis() - startedAt
+                trace = SearchTrace(
+                    queries = plan.queries,
+                    hits = picked.map { r ->
+                        SearchHit(
+                            title = r.title.take(120),
+                            url = r.url,
+                            snippet = r.snippet.take(200),
+                            opened = r.content.isNotBlank()
+                        )
+                    },
+                    openedPages = openedCount,
+                    elapsedMs = elapsed
+                )
+                logDiag(
+                    "注入",
+                    "结果 ${picked.size} 条，打开网页 $openedCount 个，上下文 ${ctx.length} 字，耗时 ${elapsed}ms"
+                )
+                if (seq == searchSeq) {
+                    toast(
+                        if (openedCount > 0) "已检索到 ${picked.size} 个网页，并查看了 $openedCount 个网页详情"
+                        else "已检索到 ${picked.size} 个网页"
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (seq == searchSeq) toast("联网搜索失败：${e.message ?: "请检查网络"}")
+                if (seq == searchSeq) {
+                    val msg = e.message ?: "请检查网络"
+                    toast("联网搜索失败：$msg")
+                    logDiag("搜索", "流程异常：$msg")
+                    if (ctx.isBlank()) {
+                        ctx = WebSearch.formatNoResult(emptyList(), msg)
+                        if (trace == null) {
+                            trace = SearchTrace(
+                                openedPages = 0,
+                                elapsedMs = System.currentTimeMillis() - startedAt,
+                                note = "搜索失败：$msg"
+                            )
+                        }
+                    }
+                }
             } finally {
                 if (seq == searchSeq) {
                     searching = false
@@ -779,7 +876,14 @@ class AppState(context: Context) {
                     searchJob = null
                     val exists = temp || conversations.any { it.id == convId }
                     if (!streaming && !compressing && exists) {
-                        startGeneration(model, temp, convId, ctx, reuseId)
+                        startGeneration(
+                            model = model,
+                            temp = temp,
+                            convId = convId,
+                            searchContext = ctx,
+                            reuseId = reuseId,
+                            searchTrace = trace
+                        )
                     }
                 }
             }
@@ -862,7 +966,8 @@ class AppState(context: Context) {
         temp: Boolean,
         convId: String?,
         searchContext: String = "",
-        reuseId: String? = null
+        reuseId: String? = null,
+        searchTrace: SearchTrace? = null
     ) {
         val modelName = model.name.ifBlank { model.modelId }
         val existing = if (reuseId != null) {
@@ -876,7 +981,8 @@ class AppState(context: Context) {
                 modelName = modelName,
                 createdAt = System.currentTimeMillis(),
                 durationMs = 0L,
-                error = null
+                error = null,
+                search = searchTrace
             )
             updateMessage(Target(temp, convId, existing.id)) { placeholder }
             Target(temp, convId, existing.id)
@@ -885,7 +991,8 @@ class AppState(context: Context) {
                 role = "assistant",
                 content = "",
                 modelName = modelName,
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                search = searchTrace
             )
             appendTo(temp, convId, placeholder)
             Target(temp, convId, placeholder.id)
@@ -945,6 +1052,7 @@ class AppState(context: Context) {
             cleaned
         }
         if (!target.temp) store.saveConversations(conversations)
+        if (error != null) logDiag("回答", "模型=${model.modelId} 生成失败：$error")
 
         if (error == null && finalContent.isNotBlank() && !target.temp) {
             // 找到本轮用户输入，用于自动记忆
@@ -1200,6 +1308,19 @@ class AppState(context: Context) {
         store.saveSettings(settings)
     }
 
+    // ---------- 诊断日志（开发人员选项） ----------
+    internal fun logDiag(tag: String, message: String) {
+        if (!settings.devLogging) return
+        DiagLog.append(appContext, tag, message)
+    }
+
+    fun readDiagLog(): String = DiagLog.read(appContext)
+
+    fun clearDiagLog() {
+        DiagLog.clear(appContext)
+        toast("日志已清空")
+    }
+
     fun pickBackground(uri: Uri) {
         scope.launch {
             val path = Images.saveBackground(appContext, uri)
@@ -1219,6 +1340,7 @@ class AppState(context: Context) {
     fun resetEverything() {
         stopStreaming()
         runCatching { File(appContext.filesDir, "custom_bg.jpg").delete() }
+        DiagLog.clear(appContext)
         store.clearAllData()
         models = emptyList()
         currentModelId = ""

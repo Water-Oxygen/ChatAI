@@ -31,6 +31,23 @@ data class MessageVersion(
     val error: String? = null
 )
 
+/** 联网搜索命中的一条网页结果 */
+data class SearchHit(
+    val title: String = "",
+    val url: String = "",
+    val snippet: String = "",
+    val opened: Boolean = false // 是否已打开网页读取正文
+)
+
+/** 一次联网搜索的简要记录，随助手消息保存，用于在聊天中展示“AI 搜索了什么” */
+data class SearchTrace(
+    val queries: List<String> = emptyList(),
+    val hits: List<SearchHit> = emptyList(),
+    val openedPages: Int = 0,
+    val elapsedMs: Long = 0L,
+    val note: String = "" // 没有结果或失败时的说明；正常搜索时为空
+)
+
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // user / assistant
@@ -41,7 +58,8 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis(),
     val durationMs: Long = 0L,
     val error: String? = null,
-    val history: List<MessageVersion> = emptyList() // 重新生成前的历史版本（不含当前版本）
+    val history: List<MessageVersion> = emptyList(), // 重新生成前的历史版本（不含当前版本）
+    val search: SearchTrace? = null // 本轮回答前的联网搜索记录（是否显示由设置控制）
 )
 
 data class Conversation(
@@ -79,5 +97,7 @@ data class AppSettings(
     val autoMemory: Boolean = true,
     val autoCompress: Boolean = true,
     val generationAnim: String = "dots", // 生成中动画样式
-    val generationAnimSpeed: Float = 1.0f // 生成中动画速度倍率
+    val generationAnimSpeed: Float = 1.0f, // 生成中动画速度倍率
+    val showSearchInfo: Boolean = true, // 是否在聊天中显示 AI 搜索了什么（搜索过程与详情）
+    val devLogging: Boolean = false // 开发人员选项：是否把诊断日志记录到本机文件
 )

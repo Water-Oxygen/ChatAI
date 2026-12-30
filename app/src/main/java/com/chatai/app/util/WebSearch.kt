@@ -3,6 +3,7 @@ package com.chatai.app.util
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -12,7 +13,7 @@ import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.nio.charset.Charset
 
-/** 使用必应网页搜索，不需要任何额外密钥 */
+/** 使用必应 + 百度网页搜索，不需要任何额外密钥 */
 object WebSearch {
     data class Result(val title: String, val url: String, val snippet: String, val content: String = "")
 
@@ -26,41 +27,172 @@ object WebSearch {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    /** 同时查询必应和百度，交替合并去重后返回；中文查询优先百度，英文查询优先必应 */
     suspend fun search(query: String, limit: Int = 5): List<Result> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        val url = "https://www.bing.com/search?q=" + URLEncoder.encode(q, "UTF-8") +
-            "&mkt=zh-CN&setlang=zh-Hans&count=10"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 12_000
-            readTimeout = 15_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("必应返回 $code")
-            val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            parse(html, limit)
-        } catch (e: Throwable) {
-            val msg = when (e) {
-                is UnknownHostException -> "无法连接必应，请检查网络"
-                is SocketTimeoutException -> "搜索超时，请稍后重试"
-                else -> e.message ?: "搜索失败"
+        var bingError: Throwable? = null
+        var baiduError: Throwable? = null
+        var bingOk = false
+        var baiduOk = false
+        val bingDeferred = async {
+            try {
+                val r = searchBing(q, limit * 2)
+                bingOk = true
+                r
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                bingError = e
+                emptyList()
             }
-            throw IllegalStateException(msg)
-        } finally {
-            runCatching { conn.disconnect() }
         }
+        val baiduDeferred = async {
+            try {
+                val r = searchBaidu(q, limit * 2)
+                baiduOk = true
+                r
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                baiduError = e
+                emptyList()
+            }
+        }
+        val bing = bingDeferred.await()
+        val baidu = baiduDeferred.await()
+        if (!bingOk && !baiduOk) {
+            throw IllegalStateException(describeError(bingError ?: baiduError))
+        }
+        val chinese = q.any { it.code in 0x4E00..0x9FFF }
+        if (chinese) mergeSources(baidu, bing, limit) else mergeSources(bing, baidu, limit)
+    }
+
+    /** 必应搜索：国内网络访问 www.bing.com 会 302 到 cn.bing.com，优先直连 cn，失败或无结果再试 www */
+    private fun searchBing(q: String, limit: Int): List<Result> {
+        val path = "/search?q=" + URLEncoder.encode(q, "UTF-8") +
+            "&mkt=zh-CN&setlang=zh-Hans&count=10"
+        var lastError: Throwable? = null
+        var gotResponse = false
+        for (host in listOf("https://cn.bing.com", "https://www.bing.com")) {
+            try {
+                val html = httpGet(host + path, connectTimeout = 12_000, readTimeout = 15_000, maxBytes = 800_000).text
+                gotResponse = true
+                val results = parse(html, limit)
+                if (results.isNotEmpty()) return results
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
+        if (gotResponse) return emptyList()
+        throw lastError ?: IllegalStateException("搜索失败")
+    }
+
+    /** 百度搜索：结果更贴近中文资讯与讨论，用来补充必应结果 */
+    private fun searchBaidu(q: String, limit: Int): List<Result> {
+        val url = "https://www.baidu.com/s?wd=" + URLEncoder.encode(q, "UTF-8") + "&rn=10&ie=utf-8"
+        val page = httpGet(url, connectTimeout = 12_000, readTimeout = 15_000, maxBytes = 3_000_000)
+        return parseBaidu(page.text, limit)
+    }
+
+    /** 交替合并两个来源的结果并去重，保证来源多样 */
+    private fun mergeSources(primary: List<Result>, secondary: List<Result>, limit: Int): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        fun add(r: Result) {
+            if (out.size >= limit) return
+            val key = r.url.trim().trimEnd('/')
+            if (key.startsWith("http") && seen.add(key)) out.add(r)
+        }
+        val a = primary.iterator()
+        val b = secondary.iterator()
+        var turn = 0
+        while (out.size < limit && (a.hasNext() || b.hasNext())) {
+            if (turn % 2 == 0) {
+                if (a.hasNext()) add(a.next()) else if (b.hasNext()) add(b.next())
+            } else {
+                if (b.hasNext()) add(b.next()) else if (a.hasNext()) add(a.next())
+            }
+            turn++
+        }
+        return out
+    }
+
+    private fun describeError(e: Throwable?): String = when (e) {
+        is UnknownHostException -> "无法连接搜索服务，请检查网络"
+        is SocketTimeoutException -> "搜索超时，请稍后重试"
+        is java.net.ConnectException -> "无法连接搜索服务，请检查网络"
+        else -> e?.message ?: "搜索失败"
+    }
+
+    private data class HttpPage(val text: String, val contentType: String)
+
+    /** GET 请求页面，手动跟随重定向并保留 cookie（部分站点会 302 跳转并下发 cookie） */
+    private fun httpGet(url: String, connectTimeout: Int, readTimeout: Int, maxBytes: Int): HttpPage {
+        var current = url
+        var cookie = ""
+        for (hop in 0..3) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                this.connectTimeout = connectTimeout
+                this.readTimeout = readTimeout
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
+                // 不让服务器压缩，避免不同实现解压不一致导致解析不到结果
+                setRequestProperty("Accept-Encoding", "identity")
+                if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location").orEmpty()
+                    val setCookies = conn.headerFields.entries
+                        .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                        .flatMap { it.value.orEmpty() }
+                    if (setCookies.isNotEmpty()) cookie = mergeCookies(cookie, setCookies)
+                    if (location.isBlank()) throw IllegalStateException("搜索服务返回 $code")
+                    current = URL(URL(current), location).toString()
+                    continue
+                }
+                if (code !in 200..299) throw IllegalStateException("搜索服务返回 $code")
+                val bytes = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val tmp = ByteArray(8192)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val r = input.read(tmp)
+                        if (r < 0) break
+                        total += r
+                        out.write(tmp, 0, r)
+                    }
+                    out.toByteArray()
+                }
+                val contentType = conn.contentType.orEmpty()
+                return HttpPage(String(bytes, detectCharset(contentType, bytes)), contentType)
+            } finally {
+                runCatching { conn.disconnect() }
+            }
+        }
+        throw IllegalStateException("重定向次数过多")
+    }
+
+    private fun mergeCookies(old: String, setCookies: List<String>): String {
+        val map = linkedMapOf<String, String>()
+        fun put(pair: String) {
+            val idx = pair.indexOf('=')
+            if (idx > 0) map[pair.substring(0, idx).trim()] = pair.substring(idx + 1).trim()
+        }
+        old.split(';').map { it.trim() }.filter { it.contains('=') }.forEach { put(it) }
+        setCookies.forEach { line -> put(line.substringBefore(';')) }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     internal fun parse(html: String, limit: Int = 5): List<Result> {
         val out = mutableListOf<Result>()
         val seen = mutableSetOf<String>()
-        val blocks = Regex("<li[^>]*class=\"b_algo\"[\\s\\S]*?</li>", RegexOption.IGNORE_CASE)
+        val blocks = Regex("<li[^>]*class=\"b_algo(?: [^\"]*)?\"[\\s\\S]*?</li>", RegexOption.IGNORE_CASE)
             .findAll(html)
         for (m in blocks) {
             val block = m.value
@@ -82,6 +214,70 @@ object WebSearch {
             if (out.size >= limit) break
         }
         return out
+    }
+
+    /** 解析百度结果页：结果容器为 div.c-result.result，data-log 里带真实链接，标题在 h3，摘要内嵌在 s-data JSON 的 text 字段 */
+    internal fun parseBaidu(html: String, limit: Int = 5): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        val marks = Regex("<div[^>]*class=\"c-result result[^\"]*\"[^>]*>").findAll(html).toList()
+        for ((i, m) in marks.withIndex()) {
+            if (out.size >= limit) break
+            val start = m.range.first
+            val nextStart = if (i + 1 < marks.size) marks[i + 1].range.first else html.length
+            val block = html.substring(start, minOf(nextStart, start + 40_000))
+            val headEnd = block.indexOf('>')
+            if (headEnd < 0) continue
+            val head = block.substring(0, headEnd + 1)
+            val rawMu = Regex("\"mu\":\"([^\"]+)\"").find(head)?.groupValues?.getOrNull(1) ?: continue
+            val url = decodeEntities(rawMu).trim()
+            if (!url.startsWith("http")) continue
+            if (url.contains("recommend_list.baidu.com") || url.contains("m.baidu.com/sf/") ||
+                url.contains("baidu.com/link") || url.contains("shopping.baidu.com")
+            ) continue
+            if (!seen.add(url.trimEnd('/'))) continue
+            val h3 = Regex("<h3[^>]*>([\\s\\S]*?)</h3>").find(block) ?: continue
+            val title = clean(h3.groupValues[1])
+            if (title.length < 4) continue
+            val texts = mutableListOf<String>()
+            for (tm in Regex("\"text\":\"((?:\\\\.|[^\"\\\\])*)\"").findAll(block)) {
+                val t = clean(unescapeJsonString(tm.groupValues[1]))
+                if (t.length > 4 && t != "与搜索词无关" && texts.none { it == t }) texts.add(t)
+                if (texts.size >= 2) break
+            }
+            val snippet = if (texts.isNotEmpty()) {
+                texts.joinToString(" ").take(320)
+            } else {
+                val abs = Regex("<div[^>]*class=\"[^\"]*c-abstract[^\"]*\"[^>]*>([\\s\\S]*?)</div>").find(block)
+                clean(abs?.groupValues?.getOrNull(1).orEmpty()).take(320)
+            }
+            out.add(Result(title.take(160), url, snippet))
+        }
+        return out
+    }
+
+    private fun unescapeJsonString(raw: String): String {
+        if (!raw.contains('\\')) return raw
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                when (val n = raw[i + 1]) {
+                    'n' -> { sb.append('\n'); i += 2 }
+                    't' -> { sb.append('\t'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    'u' -> {
+                        if (i + 5 < raw.length) {
+                            val code = raw.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) { sb.append(code.toChar()); i += 6 } else { sb.append(n); i += 2 }
+                        } else { sb.append(n); i += 2 }
+                    }
+                    else -> { sb.append(n); i += 2 }
+                }
+            } else { sb.append(c); i++ }
+        }
+        return sb.toString()
     }
 
     /** 部分结果链接是必应跳转地址（/ck/a?...&u=a1...），还原为真实链接 */
@@ -200,43 +396,18 @@ object WebSearch {
     /** 抓取网页正文，去掉脚本、样式与标签后返回可读文字；失败或不是网页时返回 null */
     suspend fun fetchPage(url: String, maxChars: Int = 1500): String? = withContext(Dispatchers.IO) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return@withContext null
-        var conn: HttpURLConnection? = null
         try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 8_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", UA)
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext null
-            val contentType = conn.contentType.orEmpty()
-            if (contentType.isNotBlank() && !contentType.contains("html", true) && !contentType.contains("text/plain", true)) {
+            val page = httpGet(url, connectTimeout = 6_000, readTimeout = 8_000, maxBytes = 500_000)
+            val ct = page.contentType
+            if (ct.isNotBlank() && !ct.contains("html", true) && !ct.contains("text/plain", true)) {
                 return@withContext null
             }
-            val bytes = conn.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val tmp = ByteArray(8192)
-                var total = 0
-                while (total < 300_000) {
-                    val r = input.read(tmp)
-                    if (r < 0) break
-                    total += r
-                    out.write(tmp, 0, r)
-                }
-                out.toByteArray()
-            }
-            val html = String(bytes, detectCharset(contentType, bytes))
-            val text = htmlToText(html)
+            val text = htmlToText(page.text)
             if (text.length < 60) null else text.take(maxChars)
-        } catch (e: Throwable) {
-            if (e is CancellationException) throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
             null
-        } finally {
-            runCatching { conn?.disconnect() }
         }
     }
 
@@ -253,7 +424,10 @@ object WebSearch {
 
     /** 把网页 HTML 转成纯文字，用于给模型提供正文参考 */
     internal fun htmlToText(html: String): String {
-        var s = html.replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
+        // 优先提取网页主体区域，避免顶部导航、页脚等无关文字占满正文
+        val main = Regex("(?is)<main[^>]*>([\\s\\S]*?)</main>").find(html)?.groupValues?.getOrNull(1)
+            ?: Regex("(?is)<article[^>]*>([\\s\\S]*?)</article>").find(html)?.groupValues?.getOrNull(1)
+        var s = (main ?: html).replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
             .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
             .replace(Regex("(?is)<noscript[^>]*>.*?</noscript>"), " ")
             .replace(Regex("(?is)<(?:nav|header|footer|aside|svg|form)[^>]*>.*?</(?:nav|header|footer|aside|svg|form)>"), " ")
@@ -296,17 +470,28 @@ object WebSearch {
 
     fun formatContext(queries: List<String>, results: List<Result>): String = buildString {
         if (results.isEmpty()) return@buildString
-        append("以下是刚刚通过必应搜索")
+        append("【系统已自动完成联网搜索，以下是检索到的网页资料，不是用户输入】\n")
+        append("请直接依据这些资料回答用户刚才的问题，引用具体信息时标注编号或链接；这些是刚刚检索到的真实结果，但可能不完整。")
+        append("不要声称自己没有搜索工具、无法联网或没有收到搜索结果；若资料未提及某方面，可说明“检索到的资料未提及”，再结合已有知识补充，不要编造资料中没有的信息。\n")
         val words = queries.map { it.trim().take(60) }.filter { it.isNotBlank() }
-        if (words.isNotEmpty()) append(words.joinToString("、") { "「$it」" })
-        append("得到的网页结果，可能不完整或已过时，请结合问题判断后作答；")
-        append("引用网页信息时可在句末标注编号或来源链接，不要编造结果中没有出现的信息：\n")
+        if (words.isNotEmpty()) append("搜索词：").append(words.joinToString("、") { "「$it」" }).append("\n")
+        append("\n")
         results.forEachIndexed { i, r ->
             append("[").append(i + 1).append("] ").append(r.title).append("\n")
             append("链接：").append(r.url).append("\n")
             if (r.snippet.isNotBlank()) append("摘要：").append(r.snippet).append("\n")
-            if (r.content.isNotBlank()) append("正文节选：").append(r.content.take(1600)).append("\n")
+            if (r.content.isNotBlank()) append("正文节选：").append(r.content.take(3000)).append("\n")
             append("\n")
         }
+        append("（联网搜索资料结束）")
+    }
+
+    /** 搜索失败或没有结果时给模型的说明，避免模型抱怨没有搜索工具 */
+    fun formatNoResult(queries: List<String>, reason: String?): String = buildString {
+        append("【系统已自动尝试联网搜索，但没有获取到任何有效网页结果】\n")
+        val words = queries.map { it.trim().take(60) }.filter { it.isNotBlank() }
+        if (words.isNotEmpty()) append("搜索词：").append(words.joinToString("、") { "「$it」" }).append("\n")
+        if (!reason.isNullOrBlank()) append("情况说明：").append(reason.take(80)).append("\n")
+        append("请直接根据你已有的知识正常回答用户刚才的问题，不要提及或抱怨自己没有搜索工具、无法联网；涉及最新信息时如实说明未能检索到最新资料、内容可能不是最新，不要编造引用。")
     }
 }
