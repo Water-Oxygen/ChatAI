@@ -14,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -195,4 +196,30 @@ fun isDarkTheme(settings: AppSettings): Boolean = when (settings.themeMode) {
     "light" -> false
     "dark" -> true
     else -> false // 界面层会结合系统状态判断
+}
+
+/** 常用功能等快捷卡片的彩色色块：沿用当前主题色相，但拉开色相间隔，保证多彩且与主题协调 */
+@Composable
+fun rememberQuickTilePalette(): List<Color> {
+    val primary = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surface
+    return remember(primary, surface) {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(primary.toArgb(), hsl)
+        val h0 = hsl[0]
+        val dark = surface.luminance() < 0.5f
+        val sat = if (hsl[1] < 0.12f) 0.22f else hsl[1].coerceIn(0.35f, 0.85f)
+        fun tone(hue: Float, s: Float, l: Float): Color {
+            val hh = ((hue % 360f) + 360f) % 360f
+            return Color(ColorUtils.HSLToColor(floatArrayOf(hh, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f)))).copy(alpha = 1f)
+        }
+        val offsets = listOf(0f, 42f, -42f, 86f, -86f, 150f)
+        offsets.mapIndexed { index, offset ->
+            if (dark) {
+                tone(h0 + offset, sat * 0.42f, 0.26f + (index % 2) * 0.035f)
+            } else {
+                tone(h0 + offset, sat * 0.48f, 0.90f + (index % 2) * 0.02f)
+            }
+        }
+    }
 }

@@ -433,8 +433,11 @@ fun QuickFunctionsSheet(
                 modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
             )
 
-            val primary = MaterialTheme.colorScheme.primaryContainer
-            val secondary = MaterialTheme.colorScheme.secondaryContainer
+            val palette = rememberQuickTilePalette()
+            val primary = palette[0]
+            val secondary = palette[1]
+            val accent = palette[2]
+            val warm = palette[3]
             val neutral = MaterialTheme.colorScheme.surfaceContainerHigh
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -443,7 +446,7 @@ fun QuickFunctionsSheet(
                         icon = AppIcons.Clock,
                         title = "临时对话",
                         subtitle = "聊完即销毁，不留记录",
-                        container = primary,
+                        container = secondary,
                         modifier = Modifier.weight(1f)
                     ) {
                         closeThen { state.newTempChat() }
@@ -474,7 +477,7 @@ fun QuickFunctionsSheet(
                         icon = AppIcons.Tune,
                         title = "管理模型",
                         subtitle = "添加、修改、删除模型",
-                        container = secondary,
+                        container = accent,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenModels) }
                 }
@@ -483,7 +486,7 @@ fun QuickFunctionsSheet(
                         icon = AppIcons.Bookmark,
                         title = "记忆管理",
                         subtitle = "管理 ${state.memories.size} 条记忆",
-                        container = primary,
+                        container = warm,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenMemory) }
                     QuickTile(
@@ -517,13 +520,13 @@ fun QuickFunctionsSheet(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                            .background(palette[4]),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             AppIcons.Share,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(19.dp)
                         )
                     }
