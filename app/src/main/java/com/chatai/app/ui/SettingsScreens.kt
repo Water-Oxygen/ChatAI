@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +89,12 @@ fun SettingsPage(
     }
 
     val settings = state.settings
+    val context = LocalContext.current
+    val versionName = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "未知" }
+    }
 
     Column(
         modifier = Modifier
@@ -105,8 +112,8 @@ fun SettingsPage(
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // ---------- 外观 ----------
-            SettingsSection("外观") {
+            // ---------- 主题与外观 ----------
+            SettingsSection("主题与外观") {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                     Text(
                         "主题模式",
@@ -307,6 +314,109 @@ fun SettingsPage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                SectionDivider()
+
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "生成动画",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "模型生成文字、思考与搜索时显示的动画样式",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GenerationAnimation(
+                                styleId = settings.generationAnim,
+                                speed = settings.generationAnimSpeed,
+                                size = 24.dp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GenAnimOptions.forEach { option ->
+                            val selected = settings.generationAnim == option.id
+                            val interaction = remember(option.id) { MutableInteractionSource() }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable(interactionSource = interaction, indication = null) {
+                                        state.updateSettings { it.copy(generationAnim = option.id) }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GenerationAnimation(
+                                        styleId = option.id,
+                                        speed = settings.generationAnimSpeed,
+                                        size = 16.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        option.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        GenAnimOptions.firstOrNull { it.id == settings.generationAnim }?.desc.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "动画速度",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${String.format(java.util.Locale.CHINA, "%.1f", settings.generationAnimSpeed)}×",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.generationAnimSpeed,
+                        onValueChange = { v ->
+                            val rounded = (Math.round(v * 10f) / 10f)
+                            state.updateSettings { it.copy(generationAnimSpeed = rounded) }
+                        },
+                        valueRange = 0.6f..1.6f,
+                        steps = 4,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
             }
 
             // ---------- 对话 ----------
@@ -351,7 +461,7 @@ fun SettingsPage(
                 SettingsClickRow(
                     icon = AppIcons.Palette,
                     title = "恢复默认外观",
-                    subtitle = "重置主题模式、主题色、字体与背景",
+                    subtitle = "重置主题模式、主题色、字体、背景与生成动画",
                     onClick = { confirmAction = DataAction.ResetAppearance }
                 )
                 SectionDivider()
@@ -390,7 +500,7 @@ fun SettingsPage(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "版本 1.0.0",
+                                "版本 $versionName",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -423,7 +533,7 @@ fun SettingsPage(
         )
         DataAction.ResetAppearance -> ConfirmDialog(
             title = "恢复默认外观？",
-            text = "主题模式、主题色、字体大小与背景图片都会恢复为默认值。",
+            text = "主题模式、主题色、字体大小、背景图片与生成动画都会恢复为默认值。",
             confirmText = "恢复",
             onConfirm = {
                 state.resetSettingsOnly()

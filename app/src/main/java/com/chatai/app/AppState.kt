@@ -12,6 +12,7 @@ import com.chatai.app.data.ChatMessage
 import com.chatai.app.data.ChatTurn
 import com.chatai.app.data.Conversation
 import com.chatai.app.data.MemoryItem
+import com.chatai.app.data.MessageVersion
 import com.chatai.app.data.ModelProfile
 import com.chatai.app.data.PendingFile
 import com.chatai.app.data.Store
@@ -609,13 +610,19 @@ class AppState(context: Context) {
     }
 
     /** 如需联网搜索，先获取必应结果，再把结果注入系统提示词开始生成 */
-    private fun prepareSearchThenStart(model: ModelProfile, temp: Boolean, convId: String?, searchContext: String = "") {
+    private fun prepareSearchThenStart(
+        model: ModelProfile,
+        temp: Boolean,
+        convId: String?,
+        searchContext: String = "",
+        reuseId: String? = null
+    ) {
         val seq = ++searchSeq
         searchJob?.cancel()
         if (!model.searchEnabled) {
             searching = false
             searchingQuery = ""
-            startGeneration(model, temp, convId, "")
+            startGeneration(model, temp, convId, "", reuseId)
             return
         }
         val history = if (temp) tempMessages else conversations.firstOrNull { it.id == convId }?.messages.orEmpty()
@@ -624,7 +631,7 @@ class AppState(context: Context) {
         if (query.isBlank()) {
             searching = false
             searchingQuery = ""
-            startGeneration(model, temp, convId, "")
+            startGeneration(model, temp, convId, "", reuseId)
             return
         }
         searching = true
@@ -643,7 +650,7 @@ class AppState(context: Context) {
                     searchJob = null
                     val exists = temp || conversations.any { it.id == convId }
                     if (!streaming && !compressing && exists) {
-                        startGeneration(model, temp, convId, ctx)
+                        startGeneration(model, temp, convId, ctx, reuseId)
                     }
                 }
             }
@@ -651,14 +658,14 @@ class AppState(context: Context) {
     }
 
     /** 发送前检查上下文长度；超过模型窗口约 60% 时，先把较早的消息压缩成摘要 */
-    private fun requestGeneration(model: ModelProfile, temp: Boolean, convId: String?) {
+    private fun requestGeneration(model: ModelProfile, temp: Boolean, convId: String?, reuseId: String? = null) {
         if (temp || convId == null || !settings.autoCompress) {
-            prepareSearchThenStart(model, temp, convId)
+            prepareSearchThenStart(model, temp, convId, reuseId = reuseId)
             return
         }
         val conv = conversations.firstOrNull { it.id == convId }
         if (conv == null) {
-            prepareSearchThenStart(model, temp, convId)
+            prepareSearchThenStart(model, temp, convId, reuseId = reuseId)
             return
         }
         val window = if (model.contextWindow > 0) model.contextWindow else DEFAULT_CONTEXT_WINDOW
@@ -667,7 +674,7 @@ class AppState(context: Context) {
         conv.messages.forEach { tokens += messageTokens(it) }
         val foldCount = conv.messages.size - KEEP_RECENT_MESSAGES
         if (tokens <= trigger || foldCount <= conv.summaryCount || foldCount < 2) {
-            prepareSearchThenStart(model, temp, convId)
+            prepareSearchThenStart(model, temp, convId, reuseId = reuseId)
             return
         }
 
@@ -714,25 +721,49 @@ class AppState(context: Context) {
                     compressing = false
                     prepareJob = null
                     if (!streaming && conversations.any { it.id == convId }) {
-                        prepareSearchThenStart(model, temp, convId)
+                        prepareSearchThenStart(model, temp, convId, reuseId = reuseId)
                     }
                 }
             }
         }
     }
 
-    private fun startGeneration(model: ModelProfile, temp: Boolean, convId: String?, searchContext: String = "") {
-        val placeholder = ChatMessage(
-            role = "assistant",
-            content = "",
-            modelName = model.name.ifBlank { model.modelId },
-            createdAt = System.currentTimeMillis()
-        )
-        appendTo(temp, convId, placeholder)
-        val target = Target(temp, convId, placeholder.id)
+    private fun startGeneration(
+        model: ModelProfile,
+        temp: Boolean,
+        convId: String?,
+        searchContext: String = "",
+        reuseId: String? = null
+    ) {
+        val modelName = model.name.ifBlank { model.modelId }
+        val existing = if (reuseId != null) {
+            (if (temp) tempMessages else conversations.firstOrNull { it.id == convId }?.messages.orEmpty())
+                .firstOrNull { it.id == reuseId }
+        } else null
+        val target = if (existing != null) {
+            val placeholder = existing.copy(
+                content = "",
+                reasoning = "",
+                modelName = modelName,
+                createdAt = System.currentTimeMillis(),
+                durationMs = 0L,
+                error = null
+            )
+            updateMessage(Target(temp, convId, existing.id)) { placeholder }
+            Target(temp, convId, existing.id)
+        } else {
+            val placeholder = ChatMessage(
+                role = "assistant",
+                content = "",
+                modelName = modelName,
+                createdAt = System.currentTimeMillis()
+            )
+            appendTo(temp, convId, placeholder)
+            Target(temp, convId, placeholder.id)
+        }
         streamTarget = target
         streaming = true
-        streamingMessageId = placeholder.id
+        streamingMessageId = target.msgId
 
         val conv = if (temp) null else conversations.firstOrNull { it.id == convId }
         val history = if (temp) tempMessages else conv?.messages.orEmpty()
@@ -740,7 +771,7 @@ class AppState(context: Context) {
         val turns = buildTurns(
             model,
             history,
-            placeholder.id,
+            target.msgId,
             summary = conv?.summary.orEmpty(),
             summaryCount = conv?.summaryCount ?: 0,
             persona = persona,
@@ -853,8 +884,50 @@ class AppState(context: Context) {
         if (last == null || last.role != "assistant") return
         val temp = tempMode
         val convId = if (temp) null else activeConversationId
-        removeMessage(Target(temp, convId, last.id))
-        requestGeneration(model, temp, convId)
+        // 把当前回复保存为历史版本，原消息保留 id 继续用于生成新版本
+        val previous = MessageVersion(
+            content = last.content,
+            reasoning = last.reasoning,
+            modelName = last.modelName,
+            createdAt = last.createdAt,
+            durationMs = last.durationMs,
+            error = last.error
+        )
+        val history = (listOf(previous) + last.history).sortedByDescending { it.createdAt }
+        updateMessage(Target(temp, convId, last.id)) { it.copy(history = history) }
+        requestGeneration(model, temp, convId, reuseId = last.id)
+    }
+
+    /** 切换一条助手消息的历史版本（当前版本与所选历史版本互换） */
+    fun switchMessageVersion(messageId: String, versionId: String) {
+        if (streaming || compressing || searching) return
+        val temp = tempMode
+        val convId = if (temp) null else activeConversationId
+        val msg = messages.firstOrNull { it.id == messageId && it.role == "assistant" } ?: return
+        val chosen = msg.history.firstOrNull { it.id == versionId } ?: return
+        val current = MessageVersion(
+            content = msg.content,
+            reasoning = msg.reasoning,
+            modelName = msg.modelName,
+            createdAt = msg.createdAt,
+            durationMs = msg.durationMs,
+            error = msg.error
+        )
+        val history = (listOf(current) + msg.history.filterNot { it.id == versionId })
+            .sortedByDescending { it.createdAt }
+        updateMessage(Target(temp, convId, messageId)) {
+            it.copy(
+                content = chosen.content,
+                reasoning = chosen.reasoning,
+                modelName = chosen.modelName,
+                createdAt = chosen.createdAt,
+                durationMs = chosen.durationMs,
+                error = chosen.error,
+                history = history
+            )
+        }
+        if (!temp) store.saveConversations(conversations)
+        toast("已切换历史版本")
     }
 
     /** 修改一条已发送的用户消息，截断它之后的回复并重新生成 */

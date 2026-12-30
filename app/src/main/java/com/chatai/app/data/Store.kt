@@ -71,6 +71,24 @@ class Store(context: Context) {
                     val imgs = mutableListOf<String>()
                     val ia = m.optJSONArray("images") ?: JSONArray()
                     for (k in 0 until ia.length()) imgs.add(ia.getString(k))
+                    val history = mutableListOf<MessageVersion>()
+                    val ha = m.optJSONArray("history")
+                    if (ha != null) {
+                        for (h in 0 until ha.length()) {
+                            val ho = ha.getJSONObject(h)
+                            history.add(
+                                MessageVersion(
+                                    id = ho.optString("id"),
+                                    content = ho.optString("content"),
+                                    reasoning = ho.optString("reasoning"),
+                                    modelName = ho.optString("modelName"),
+                                    createdAt = ho.optLong("createdAt"),
+                                    durationMs = ho.optLong("durationMs"),
+                                    error = if (ho.has("error") && !ho.isNull("error")) ho.optString("error") else null
+                                )
+                            )
+                        }
+                    }
                     msgs.add(
                         ChatMessage(
                             id = m.optString("id"),
@@ -81,7 +99,8 @@ class Store(context: Context) {
                             modelName = m.optString("modelName"),
                             createdAt = m.optLong("createdAt"),
                             durationMs = m.optLong("durationMs"),
-                            error = if (m.has("error") && !m.isNull("error")) m.optString("error") else null
+                            error = if (m.has("error") && !m.isNull("error")) m.optString("error") else null,
+                            history = history
                         )
                     )
                 }
@@ -115,6 +134,19 @@ class Store(context: Context) {
                     put("durationMs", m.durationMs)
                     if (m.error != null) put("error", m.error)
                     put("images", JSONArray().apply { m.images.forEach { put(it) } })
+                    put("history", JSONArray().apply {
+                        m.history.forEach { v ->
+                            put(JSONObject().apply {
+                                put("id", v.id)
+                                put("content", v.content)
+                                put("reasoning", v.reasoning)
+                                put("modelName", v.modelName)
+                                put("createdAt", v.createdAt)
+                                put("durationMs", v.durationMs)
+                                if (v.error != null) put("error", v.error)
+                            })
+                        }
+                    })
                 }
                 ma.put(mo)
             }

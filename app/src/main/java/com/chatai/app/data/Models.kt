@@ -20,6 +20,17 @@ data class ModelProfile(
     val searchEnabled: Boolean = false // 是否在发送前使用必应联网搜索
 )
 
+/** 一条助手回复的历史版本 */
+data class MessageVersion(
+    val id: String = UUID.randomUUID().toString(),
+    val content: String = "",
+    val reasoning: String = "",
+    val modelName: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val durationMs: Long = 0L,
+    val error: String? = null
+)
+
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // user / assistant
@@ -29,7 +40,8 @@ data class ChatMessage(
     val modelName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val durationMs: Long = 0L,
-    val error: String? = null
+    val error: String? = null,
+    val history: List<MessageVersion> = emptyList() // 重新生成前的历史版本（不含当前版本）
 )
 
 data class Conversation(

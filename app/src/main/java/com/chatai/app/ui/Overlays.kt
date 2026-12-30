@@ -8,8 +8,10 @@ package com.chatai.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,6 +79,8 @@ fun ModelPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var refreshingKey by remember { mutableStateOf<String?>(null) }
+    // 每次打开面板默认折叠“其他模型”；点击标题或刷新按钮可展开
+    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     fun closeThen(action: () -> Unit) {
         scope.launch {
@@ -172,6 +177,8 @@ fun ModelPickerSheet(
                             cached = state.cachedModelsFor(profiles.first().baseUrl),
                             currentModelId = state.currentModel?.id,
                             refreshing = refreshingKey == key,
+                            expanded = expandedGroups[key] == true,
+                            onToggleExpanded = { expandedGroups[key] = expandedGroups[key] != true },
                             onSelectProfile = { m ->
                                 if (m.id != state.currentModel?.id) {
                                     state.setCurrentModel(m.id)
@@ -186,6 +193,7 @@ fun ModelPickerSheet(
                             onRefresh = {
                                 if (refreshingKey == null) {
                                     refreshingKey = key
+                                    expandedGroups[key] = true
                                     scope.launch {
                                         state.fetchModelIds(profiles.first()).fold(
                                             onSuccess = { list ->
@@ -204,7 +212,7 @@ fun ModelPickerSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "获取过模型列表的接口会列出全部模型，可直接点选切换；未缓存的接口点右上角刷新即可。",
+                    "获取过模型列表的接口会列出全部模型，点右上角刷新或展开标题即可查看并直接切换。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -220,6 +228,8 @@ private fun ProviderGroup(
     cached: List<String>,
     currentModelId: String?,
     refreshing: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onSelectProfile: (ModelProfile) -> Unit,
     onSelectCached: (String) -> Unit,
     onRefresh: () -> Unit
@@ -341,37 +351,73 @@ private fun ProviderGroup(
 
             if (extras.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "此接口的其他模型 · 点按即切换（${extras.size} 个）",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                val toggleInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(interactionSource = toggleInteraction, indication = null) { onToggleExpanded() }
+                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    extras.forEach { id ->
-                        val interaction = remember(id) { MutableInteractionSource() }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                    Text(
+                        "此接口的其他模型（${extras.size} 个）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (expanded) "收起" else "展开",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        if (expanded) AppIcons.ChevronDown else AppIcons.ChevronRight,
+                        contentDescription = if (expanded) "收起其他模型" else "展开其他模型",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                ) {
+                    Column {
+                        Text(
+                            "点按即切换",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(interactionSource = interaction, indication = null) { onSelectCached(id) }
-                                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = id,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 210.dp)
-                                )
+                            extras.forEach { id ->
+                                val interaction = remember(id) { MutableInteractionSource() }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(interactionSource = interaction, indication = null) { onSelectCached(id) }
+                                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = id,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 210.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

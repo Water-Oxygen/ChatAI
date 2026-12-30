@@ -105,6 +105,7 @@ class ApiFlowTest {
                 val first = messages.getJSONObject(0).optString("content")
                 if (isStream) lastSystemPrompt = first
                 counter.incrementAndGet()
+                val n = counter.get()
                 if (isStream) {
                     out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").toByteArray())
                     out.flush()
@@ -114,7 +115,7 @@ class ApiFlowTest {
                         Thread.sleep(15)
                     }
                     emit(JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject().put("reasoning_content", "先想一想，用户在打招呼。")))))
-                    listOf("你好！", "这是**流式输出**测试。\n\n", "- 第一条\n", "- 第二条").forEach { part ->
+                    listOf("你好！", "这是**流式输出**测试（第 $n 次）。\n\n", "- 第一条\n", "- 第二条").forEach { part ->
                         emit(JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject().put("content", part)))))
                     }
                     out.write("data: [DONE]\n\n".toByteArray())
@@ -440,6 +441,71 @@ class ApiFlowTest {
             assertEquals("", conv2.summary)
             assertEquals(0, conv2.summaryCount)
             assertEquals(12, conv2.messages.size)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun regenerateKeepsHistoryAndSwitches() {
+        val server = startServer(AtomicInteger(0))
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "模拟模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat"
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            state.sendMessage("版本测试")
+            pump(state)
+            val convId = state.activeConversationId
+            val first = state.messages.last()
+            assertEquals(2, state.messages.size)
+            assertEquals(0, first.history.size)
+            assertTrue(first.content.contains("流式输出"))
+
+            // 重新生成：旧回复进入历史，消息 id 保持不变
+            state.regenerate()
+            pump(state)
+            val second = state.messages.last()
+            assertEquals(2, state.messages.size)
+            assertEquals(first.id, second.id)
+            assertEquals(1, second.history.size)
+            assertEquals(first.content, second.history[0].content)
+            assertTrue(second.content.contains("流式输出"))
+            assertTrue(second.content != first.content)
+
+            // 再生成一次：共 3 个版本
+            state.regenerate()
+            pump(state)
+            val third = state.messages.last()
+            assertEquals(2, third.history.size)
+            assertEquals(2, state.messages.size)
+
+            // 切换到较早的历史版本
+            val oldVersion = third.history.minByOrNull { it.createdAt }!!
+            state.switchMessageVersion(third.id, oldVersion.id)
+            val switched = state.messages.last()
+            assertEquals(oldVersion.content, switched.content)
+            assertEquals(2, switched.history.size)
+
+            // 持久化：重新加载后版本与当前内容仍然保留
+            val reloaded = AppState(ctx)
+            assertEquals(convId, reloaded.activeConversationId)
+            val persisted = reloaded.messages.last()
+            assertEquals(switched.content, persisted.content)
+            assertEquals(2, persisted.history.size)
+
+            // 再切回最新版本
+            val newest = persisted.history.maxByOrNull { it.createdAt }!!
+            reloaded.switchMessageVersion(persisted.id, newest.id)
+            assertEquals(newest.content, reloaded.messages.last().content)
         } finally {
             server.stop()
         }

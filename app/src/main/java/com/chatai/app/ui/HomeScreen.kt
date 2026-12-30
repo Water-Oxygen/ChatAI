@@ -111,6 +111,9 @@ import com.chatai.app.util.Images
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -129,6 +132,7 @@ fun HomeScreen(
     var previewImage by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var versionTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var attachmentOpen by remember { mutableStateOf(false) }
     var sketchOpen by remember { mutableStateOf(false) }
     var personaOpen by remember { mutableStateOf(false) }
@@ -267,6 +271,7 @@ fun HomeScreen(
                             onEdit = { editTarget = msg },
                             onRegenerate = { state.regenerate() },
                             onDelete = { deleteTarget = msg },
+                            onVersions = { versionTarget = msg },
                             onPreview = { previewImage = it }
                         )
                     }
@@ -409,6 +414,20 @@ fun HomeScreen(
             },
             onDismiss = { deleteTarget = null }
         )
+    }
+
+    versionTarget?.let { target ->
+        val live = messages.firstOrNull { it.id == target.id } ?: target
+        if (live.role == "assistant" && live.history.isNotEmpty()) {
+            VersionDialog(
+                message = live,
+                onSelect = { versionId ->
+                    state.switchMessageVersion(live.id, versionId)
+                    versionTarget = null
+                },
+                onDismiss = { versionTarget = null }
+            )
+        }
     }
 
     if (attachmentOpen) {
@@ -741,6 +760,7 @@ private fun MessageItem(
     onEdit: () -> Unit,
     onRegenerate: () -> Unit,
     onDelete: () -> Unit,
+    onVersions: () -> Unit,
     onPreview: (String) -> Unit,
     modifier: Modifier = Modifier,
     animStyle: String = "dots",
@@ -941,10 +961,12 @@ private fun MessageItem(
                     alignEnd = false,
                     showEdit = false,
                     showRegenerate = isLast && canRegenerate,
+                    showVersions = msg.history.isNotEmpty(),
                     onCopy = onCopy,
                     onEdit = onEdit,
                     onRegenerate = onRegenerate,
-                    onDelete = onDelete
+                    onDelete = onDelete,
+                    onVersions = onVersions
                 )
             }
         }
@@ -959,7 +981,9 @@ private fun MessageActions(
     onCopy: () -> Unit,
     onEdit: () -> Unit,
     onRegenerate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    showVersions: Boolean = false,
+    onVersions: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -996,6 +1020,16 @@ private fun MessageActions(
                 iconSize = 17.dp
             )
         }
+        if (showVersions) {
+            AppIconButton(
+                icon = AppIcons.Clock,
+                contentDescription = "查看历史版本",
+                onClick = onVersions,
+                tint = MaterialTheme.colorScheme.primary,
+                size = 34.dp,
+                iconSize = 16.dp
+            )
+        }
         AppIconButton(
             icon = AppIcons.Delete,
             contentDescription = "删除",
@@ -1006,6 +1040,172 @@ private fun MessageActions(
         )
     }
 }
+
+@Composable
+private fun VersionDialog(
+    message: ChatMessage,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            AppIcons.Clock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "历史版本",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "共 ${message.history.size + 1} 个版本 · 点击切换",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AppIconButton(
+                        icon = AppIcons.Close,
+                        contentDescription = "关闭",
+                        onClick = onDismiss,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 34.dp,
+                        iconSize = 18.dp
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VersionRow(
+                        label = "当前版本",
+                        time = formatVersionTime(message.createdAt),
+                        model = message.modelName,
+                        content = message.content,
+                        reasoning = message.reasoning,
+                        error = message.error,
+                        current = true,
+                        onClick = null
+                    )
+                    message.history.sortedByDescending { it.createdAt }.forEach { version ->
+                        VersionRow(
+                            label = "历史版本",
+                            time = formatVersionTime(version.createdAt),
+                            model = version.modelName,
+                            content = version.content,
+                            reasoning = version.reasoning,
+                            error = version.error,
+                            current = false,
+                            onClick = { onSelect(version.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionRow(
+    label: String,
+    time: String,
+    model: String,
+    content: String,
+    reasoning: String,
+    error: String?,
+    current: Boolean,
+    onClick: (() -> Unit)?
+) {
+    val base = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(18.dp))
+    val rowModifier = if (onClick != null) base.clickable(onClick = onClick) else base
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = rowModifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    time,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (current) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (current) {
+                    Icon(
+                        AppIcons.Check,
+                        contentDescription = "当前显示",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text(
+                        "切换",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            if (model.isNotBlank()) {
+                Text(
+                    model,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (current) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            val preview = content.trim()
+                .ifBlank { reasoning.trim() }
+                .ifBlank { error.orEmpty() }
+                .ifBlank { "（无内容）" }
+            Text(
+                preview,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+    }
+}
+
+private fun formatVersionTime(ts: Long): String =
+    SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(Date(ts))
 
 @Composable
 private fun SummaryCard(summary: String, count: Int) {
