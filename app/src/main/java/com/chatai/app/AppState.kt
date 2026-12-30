@@ -1,0 +1,1052 @@
+package com.chatai.app
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.chatai.app.data.ApiException
+import com.chatai.app.data.AppSettings
+import com.chatai.app.data.ChatApi
+import com.chatai.app.data.ChatMessage
+import com.chatai.app.data.ChatTurn
+import com.chatai.app.data.Conversation
+import com.chatai.app.data.MemoryItem
+import com.chatai.app.data.ModelProfile
+import com.chatai.app.data.PendingFile
+import com.chatai.app.data.Store
+import com.chatai.app.data.StreamHandle
+import com.chatai.app.data.normalizeBaseUrl
+import com.chatai.app.util.Export
+import com.chatai.app.util.Images
+import com.chatai.app.util.WebSearch
+import android.provider.OpenableColumns
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+class AppState(context: Context) {
+    private val appContext = context.applicationContext
+    private val store = Store(appContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // ---------- 可持久化状态 ----------
+    var models by mutableStateOf(store.loadModels())
+        private set
+    var currentModelId by mutableStateOf(store.loadCurrentModelId())
+        private set
+    var conversations by mutableStateOf(store.loadConversations())
+        private set
+    var activeConversationId by mutableStateOf<String?>(null)
+        private set
+    var memories by mutableStateOf(store.loadMemories())
+        private set
+    var settings by mutableStateOf(store.loadSettings())
+        private set
+    var providerModels by mutableStateOf(store.loadProviderModels())
+        private set
+
+    // ---------- 临时状态 ----------
+    var tempMode by mutableStateOf(false)
+        private set
+    var tempMessages by mutableStateOf<List<ChatMessage>>(emptyList())
+        private set
+    var pendingImages by mutableStateOf<List<String>>(emptyList())
+        private set
+    var pendingFiles by mutableStateOf<List<PendingFile>>(emptyList())
+        private set
+    var pendingPersona by mutableStateOf("")
+        private set
+    var tempPersona by mutableStateOf("")
+        private set
+    var streaming by mutableStateOf(false)
+        private set
+    var streamingMessageId by mutableStateOf<String?>(null)
+        private set
+    var compressing by mutableStateOf(false)
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var searchingQuery by mutableStateOf("")
+        private set
+
+    // 轻提示
+    var toastMessage by mutableStateOf<String?>(null)
+        private set
+    var toastSeq by mutableStateOf(0)
+        private set
+
+    private var streamHandle: StreamHandle? = null
+    private var streamTarget: Target? = null
+    private var extractingMemory = false
+    private var prepareJob: Job? = null
+    private var prepareSeq = 0
+    private var searchJob: Job? = null
+    private var searchSeq = 0
+
+    private companion object {
+        const val KEEP_RECENT_MESSAGES = 6
+        const val DEFAULT_CONTEXT_WINDOW = 32_000
+        const val COMPRESS_RATIO = 0.6f
+    }
+
+    private data class Target(val temp: Boolean, val convId: String?, val msgId: String)
+
+    init {
+        if (models.isNotEmpty() && models.none { it.id == currentModelId }) {
+            currentModelId = models.first().id
+            store.saveCurrentModelId(currentModelId)
+        }
+        val savedActive = store.loadActiveConversationId()
+        activeConversationId = if (conversations.any { it.id == savedActive }) savedActive else null
+        if (settings.bgMode == "custom") {
+            val f = File(settings.bgImage)
+            if (settings.bgImage.isBlank() || !f.exists()) {
+                settings = settings.copy(bgMode = "plain", bgImage = "")
+                store.saveSettings(settings)
+            }
+        }
+    }
+
+    // ---------- 派生状态 ----------
+    val currentModel: ModelProfile?
+        get() = models.firstOrNull { it.id == currentModelId } ?: models.firstOrNull()
+
+    val activeConversation: Conversation?
+        get() = conversations.firstOrNull { it.id == activeConversationId }
+
+    val messages: List<ChatMessage>
+        get() = if (tempMode) tempMessages else activeConversation?.messages.orEmpty()
+
+    /** 当前对话生效的人设 */
+    val currentPersona: String
+        get() = if (tempMode) tempPersona else activeConversation?.persona ?: pendingPersona
+
+    fun setPersona(text: String) {
+        val t = text.trim()
+        if (tempMode) {
+            tempPersona = t
+        } else if (activeConversationId != null) {
+            updateConv(activeConversationId!!) { it.copy(persona = t) }
+            store.saveConversations(conversations)
+        } else {
+            pendingPersona = t
+        }
+    }
+
+    fun toast(msg: String) {
+        toastMessage = msg
+        toastSeq++
+    }
+
+    fun consumeToast() {
+        toastMessage = null
+    }
+
+    // ---------- 模型管理 ----------
+    fun saveModel(profile: ModelProfile) {
+        val exists = models.any { it.id == profile.id }
+        models = if (exists) models.map { if (it.id == profile.id) profile else it } else models + profile
+        // 新建的模型自动设为当前模型，编辑已有模型不改变当前选择
+        if (!exists || currentModelId.isBlank() || models.none { it.id == currentModelId }) {
+            currentModelId = profile.id
+            store.saveCurrentModelId(currentModelId)
+        }
+        store.saveModels(models)
+    }
+
+    fun deleteModel(id: String) {
+        models = models.filterNot { it.id == id }
+        if (currentModelId == id || models.none { it.id == currentModelId }) {
+            currentModelId = models.firstOrNull()?.id.orEmpty()
+            store.saveCurrentModelId(currentModelId)
+        }
+        store.saveModels(models)
+    }
+
+    fun setCurrentModel(id: String) {
+        if (models.none { it.id == id }) return
+        currentModelId = id
+        store.saveCurrentModelId(id)
+    }
+
+    fun setThinkingEnabled(id: String, on: Boolean) {
+        var changed = false
+        models = models.map {
+            if (it.id == id) { changed = true; it.copy(thinkingEnabled = on) } else it
+        }
+        if (changed) store.saveModels(models)
+    }
+
+    fun setSearchEnabled(id: String, on: Boolean) {
+        var changed = false
+        models = models.map {
+            if (it.id == id) { changed = true; it.copy(searchEnabled = on) } else it
+        }
+        if (changed) store.saveModels(models)
+    }
+
+    // ---------- 接口地址下的模型列表 ----------
+    fun cachedModelsFor(baseUrl: String): List<String> =
+        providerModels[normalizeBaseUrl(baseUrl)].orEmpty()
+
+    fun cacheModelsFor(baseUrl: String, ids: List<String>) {
+        val key = normalizeBaseUrl(baseUrl)
+        if (key.isBlank()) return
+        val cleaned = ids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleaned.isEmpty()) return
+        providerModels = providerModels + (key to cleaned)
+        store.saveProviderModels(providerModels)
+    }
+
+    /** 直接切换某个接口地址下的任意模型；尚未单独保存过的模型会自动以该接口的配置创建并选中 */
+    fun activateAddressModel(base: ModelProfile, modelId: String) {
+        val mid = modelId.trim()
+        if (mid.isBlank()) return
+        val key = normalizeBaseUrl(base.baseUrl)
+        val existing = models.firstOrNull {
+            normalizeBaseUrl(it.baseUrl) == key && it.modelId == mid
+        }
+        if (existing != null) {
+            setCurrentModel(existing.id)
+            toast("已切换到 ${existing.name.ifBlank { existing.modelId }}")
+        } else {
+            val created = base.copy(
+                id = UUID.randomUUID().toString(),
+                name = mid,
+                baseUrl = base.baseUrl.trim(),
+                apiKey = base.apiKey.trim(),
+                modelId = mid
+            )
+            saveModel(created)
+            toast("已添加并切换到 $mid")
+        }
+    }
+
+    // ---------- 对话管理 ----------
+    private fun titleOf(content: String, hasImage: Boolean): String {
+        val t = content.replace(Regex("\\s+"), " ").trim()
+        return when {
+            t.isNotBlank() -> t.take(24)
+            hasImage -> "图片对话"
+            else -> "新对话"
+        }
+    }
+
+    private fun updateConv(id: String, transform: (Conversation) -> Conversation) {
+        conversations = conversations.map { if (it.id == id) transform(it) else it }
+    }
+
+    private fun appendTo(targetTemp: Boolean, convId: String?, msg: ChatMessage) {
+        if (targetTemp) {
+            tempMessages = tempMessages + msg
+        } else {
+            val cid = convId ?: return
+            updateConv(cid) { it.copy(messages = it.messages + msg, updatedAt = System.currentTimeMillis()) }
+        }
+    }
+
+    private fun updateMessage(target: Target, transform: (ChatMessage) -> ChatMessage) {
+        if (target.temp) {
+            tempMessages = tempMessages.map { if (it.id == target.msgId) transform(it) else it }
+        } else {
+            val cid = target.convId ?: return
+            updateConv(cid) { conv ->
+                conv.copy(
+                    messages = conv.messages.map { if (it.id == target.msgId) transform(it) else it },
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+        }
+    }
+
+    private fun removeMessage(target: Target): Boolean {
+        if (target.temp) {
+            tempMessages = tempMessages.filterNot { it.id == target.msgId }
+            return true
+        }
+        val cid = target.convId ?: return false
+        var emptied = false
+        val list = conversations.mapNotNull { conv ->
+            if (conv.id != cid) return@mapNotNull conv
+            val left = conv.messages.filterNot { it.id == target.msgId }
+            if (left.isEmpty()) {
+                emptied = true
+                null
+            } else {
+                conv.copy(messages = left, updatedAt = System.currentTimeMillis())
+            }
+        }
+        conversations = list
+        if (emptied) {
+            if (activeConversationId == cid) {
+                activeConversationId = null
+                store.saveActiveConversationId(null)
+            }
+        }
+        store.saveConversations(conversations)
+        return true
+    }
+
+    fun newChat() {
+        stopStreaming()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        tempPersona = ""
+        if (tempMode) {
+            // 临时对话在切换到新对话时销毁
+            tempMessages = emptyList()
+            tempMode = false
+        }
+        activeConversationId = null
+        store.saveActiveConversationId(null)
+    }
+
+    fun newTempChat() {
+        stopStreaming()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        tempPersona = ""
+        tempMode = true
+        tempMessages = emptyList()
+        activeConversationId = null
+        store.saveActiveConversationId(null)
+    }
+
+    fun openConversation(id: String) {
+        if (id == activeConversationId && !tempMode) return
+        stopStreaming()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        if (tempMode) {
+            tempMessages = emptyList()
+            tempPersona = ""
+            tempMode = false
+        }
+        activeConversationId = id
+        store.saveActiveConversationId(id)
+    }
+
+    fun deleteConversation(id: String) {
+        if (activeConversationId == id) stopStreaming()
+        conversations = conversations.filterNot { it.id == id }
+        if (activeConversationId == id) {
+            activeConversationId = null
+            store.saveActiveConversationId(null)
+        }
+        store.saveConversations(conversations)
+    }
+
+    fun renameConversation(id: String, title: String) {
+        val t = title.trim()
+        if (t.isEmpty()) return
+        updateConv(id) { it.copy(title = t) }
+        store.saveConversations(conversations)
+    }
+
+    fun togglePin(id: String) {
+        updateConv(id) { it.copy(pinned = !it.pinned) }
+        store.saveConversations(conversations)
+    }
+
+    fun clearAllConversations() {
+        stopStreaming()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        tempPersona = ""
+        if (tempMode) {
+            tempMessages = emptyList()
+            tempMode = false
+        }
+        conversations = emptyList()
+        activeConversationId = null
+        store.saveActiveConversationId(null)
+        store.saveConversations(conversations)
+    }
+
+    fun clearCurrentConversation() {
+        stopStreaming()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        tempPersona = ""
+        if (tempMode) {
+            tempMessages = emptyList()
+        } else {
+            val id = activeConversationId ?: return
+            conversations = conversations.filterNot { it.id == id }
+            activeConversationId = null
+            store.saveActiveConversationId(null)
+            store.saveConversations(conversations)
+        }
+    }
+
+    // ---------- 图片 ----------
+    fun addPendingImage(dataUrl: String) {
+        if (pendingImages.size >= 4) {
+            toast("最多添加 4 张图片")
+            return
+        }
+        pendingImages = pendingImages + dataUrl
+    }
+
+    fun removePendingImage(index: Int) {
+        pendingImages = pendingImages.filterIndexed { i, _ -> i != index }
+    }
+
+    fun clearPendingImages() {
+        pendingImages = emptyList()
+    }
+
+    suspend fun attachImage(uri: Uri) {
+        val dataUrl = withContext(Dispatchers.IO) { Images.toDataUrl(appContext, uri) }
+        if (dataUrl == null) toast("图片读取失败") else addPendingImage(dataUrl)
+    }
+
+    // ---------- 文件附件 ----------
+    fun addPendingFile(name: String, content: String) {
+        if (pendingFiles.size >= 3) {
+            toast("最多添加 3 个文件")
+            return
+        }
+        val body = content.trim()
+        if (body.isEmpty()) {
+            toast("文件内容为空")
+            return
+        }
+        val limited = if (body.length > 20_000) body.take(20_000) + "\n…（文件内容过长，已截断）" else body
+        pendingFiles = pendingFiles + PendingFile(name.ifBlank { "未命名文件" }, limited)
+    }
+
+    fun removePendingFile(index: Int) {
+        pendingFiles = pendingFiles.filterIndexed { i, _ -> i != index }
+    }
+
+    fun clearPendingFiles() {
+        pendingFiles = emptyList()
+    }
+
+    suspend fun attachFile(uri: Uri) {
+        val resolver = appContext.contentResolver
+        val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
+        if (mime.startsWith("image/")) {
+            attachImage(uri)
+            return
+        }
+        val read = withContext(Dispatchers.IO) {
+            runCatching {
+                var name = "未命名文件"
+                runCatching {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val n = c.getString(0)
+                            if (!n.isNullOrBlank()) name = n
+                        }
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { input ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val tmp = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(tmp)
+                        if (n < 0) break
+                        total += n
+                        if (total > 700_000) break
+                        buf.write(tmp, 0, n)
+                    }
+                    buf.toByteArray()
+                } ?: return@runCatching null
+                val text = String(bytes, Charsets.UTF_8)
+                // 二进制文件常含有 NUL 或大量替换字符，直接拒绝
+                val bad = text.count { it == '\u0000' || it == '\uFFFD' }
+                if (bad > text.length / 20 && bad > 2) return@runCatching null
+                name to text
+            }.getOrNull()
+        }
+        if (read == null) {
+            toast("仅支持图片或纯文本文件（如 txt、md、json、csv、代码）")
+            return
+        }
+        addPendingFile(read.first, read.second)
+    }
+
+    // ---------- 发送与生成 ----------
+    fun sendMessage(text: String) {
+        if (streaming || compressing || searching) return
+        val content = text.trim()
+        val imgs = pendingImages
+        val files = pendingFiles
+        if (content.isEmpty() && imgs.isEmpty() && files.isEmpty()) return
+        val model = currentModel
+        if (model == null) {
+            toast("请先添加并选择模型")
+            return
+        }
+        val fullContent = buildString {
+            append(content)
+            files.forEach { f ->
+                if (isNotEmpty()) append("\n\n")
+                append("【文件：").append(f.name).append("】\n```\n").append(f.content).append("\n```")
+            }
+        }.trim()
+        val userMsg = ChatMessage(role = "user", content = fullContent, images = imgs)
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        val hasMedia = imgs.isNotEmpty() || files.isNotEmpty()
+
+        val temp = tempMode
+        val convId: String?
+        if (temp) {
+            tempMessages = tempMessages + userMsg
+            convId = null
+        } else {
+            val active = activeConversation
+            if (active == null) {
+                val conv = Conversation(
+                    title = titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia),
+                    messages = listOf(userMsg),
+                    persona = pendingPersona
+                )
+                conversations = listOf(conv) + conversations
+                activeConversationId = conv.id
+                pendingPersona = ""
+                store.saveActiveConversationId(conv.id)
+                store.saveConversations(conversations)
+                convId = conv.id
+            } else {
+                updateConv(active.id) {
+                    it.copy(
+                        messages = it.messages + userMsg,
+                        updatedAt = System.currentTimeMillis(),
+                        title = if (it.messages.isEmpty() || it.title == "新对话") titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia) else it.title
+                    )
+                }
+                convId = active.id
+                store.saveConversations(conversations)
+            }
+        }
+        requestGeneration(model, temp, convId)
+    }
+
+    private fun buildSystemPrompt(
+        profile: ModelProfile,
+        summary: String = "",
+        persona: String = "",
+        searchContext: String = ""
+    ): String = buildString {
+        if (profile.systemPrompt.isNotBlank()) {
+            append(profile.systemPrompt.trim()).append("\n\n")
+        }
+        if (persona.isNotBlank()) {
+            append("以下是本次对话的角色设定，请始终以该身份、性格和口吻回复，不要跳脱角色：\n")
+            append(persona.trim()).append("\n\n")
+        }
+        if (memories.isNotEmpty()) {
+            append("以下是你之前记住的关于用户的长期信息，请在合适的时候自然运用，不要主动逐条复述：\n")
+            memories.forEach { append("- ").append(it.content).append("\n") }
+            append("\n")
+        }
+        if (summary.isNotBlank()) {
+            append("以下是本次对话较早内容的摘要，请结合它继续回答：\n")
+            append(summary.trim()).append("\n\n")
+        }
+        if (searchContext.isNotBlank()) {
+            append(searchContext.trim()).append("\n\n")
+        }
+        append("当前日期：").append(SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date()))
+    }
+
+    private fun buildTurns(
+        profile: ModelProfile,
+        history: List<ChatMessage>,
+        excludeId: String,
+        summary: String = "",
+        summaryCount: Int = 0,
+        persona: String = "",
+        searchContext: String = ""
+    ): List<ChatTurn> {
+        val turns = mutableListOf<ChatTurn>()
+        turns.add(ChatTurn("system", buildSystemPrompt(profile, summary, persona, searchContext)))
+        history.forEachIndexed { idx, m ->
+            if (idx < summaryCount) return@forEachIndexed
+            if (m.id == excludeId) return@forEachIndexed
+            if (m.role == "assistant") {
+                if (m.content.isBlank()) return@forEachIndexed
+                turns.add(ChatTurn("assistant", m.content))
+            } else {
+                if (m.content.isBlank() && m.images.isEmpty()) return@forEachIndexed
+                turns.add(ChatTurn("user", m.content, m.images))
+            }
+        }
+        return turns
+    }
+
+    private fun estimateTokens(text: String): Int {
+        var cjk = 0
+        var other = 0
+        for (ch in text) {
+            if (ch.code >= 0x2E80) cjk++ else other++
+        }
+        return cjk + other / 4
+    }
+
+    private fun messageTokens(m: ChatMessage): Int {
+        val img = if (m.images.isEmpty()) 0 else m.images.size * 320
+        return estimateTokens(m.content) + img
+    }
+
+    /** 如需联网搜索，先获取必应结果，再把结果注入系统提示词开始生成 */
+    private fun prepareSearchThenStart(model: ModelProfile, temp: Boolean, convId: String?, searchContext: String = "") {
+        val seq = ++searchSeq
+        searchJob?.cancel()
+        if (!model.searchEnabled) {
+            searching = false
+            searchingQuery = ""
+            startGeneration(model, temp, convId, "")
+            return
+        }
+        val history = if (temp) tempMessages else conversations.firstOrNull { it.id == convId }?.messages.orEmpty()
+        val rawQuery = history.lastOrNull { it.role == "user" && it.content.isNotBlank() }?.content.orEmpty()
+        val query = rawQuery.substringBefore("【文件：").trim()
+        if (query.isBlank()) {
+            searching = false
+            searchingQuery = ""
+            startGeneration(model, temp, convId, "")
+            return
+        }
+        searching = true
+        searchingQuery = query.take(50)
+        searchJob = scope.launch {
+            var ctx = ""
+            try {
+                val results = WebSearch.search(query.take(200))
+                if (results.isNotEmpty()) ctx = WebSearch.formatContext(query, results)
+            } catch (e: Throwable) {
+                if (seq == searchSeq) toast("联网搜索失败：${e.message ?: "请检查网络"}")
+            } finally {
+                if (seq == searchSeq) {
+                    searching = false
+                    searchingQuery = ""
+                    searchJob = null
+                    val exists = temp || conversations.any { it.id == convId }
+                    if (!streaming && !compressing && exists) {
+                        startGeneration(model, temp, convId, ctx)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 发送前检查上下文长度；超过模型窗口约 60% 时，先把较早的消息压缩成摘要 */
+    private fun requestGeneration(model: ModelProfile, temp: Boolean, convId: String?) {
+        if (temp || convId == null || !settings.autoCompress) {
+            prepareSearchThenStart(model, temp, convId)
+            return
+        }
+        val conv = conversations.firstOrNull { it.id == convId }
+        if (conv == null) {
+            prepareSearchThenStart(model, temp, convId)
+            return
+        }
+        val window = if (model.contextWindow > 0) model.contextWindow else DEFAULT_CONTEXT_WINDOW
+        val trigger = (window * COMPRESS_RATIO).toInt().coerceAtLeast(400)
+        var tokens = estimateTokens(buildSystemPrompt(model, conv.summary, conv.persona))
+        conv.messages.forEach { tokens += messageTokens(it) }
+        val foldCount = conv.messages.size - KEEP_RECENT_MESSAGES
+        if (tokens <= trigger || foldCount <= conv.summaryCount || foldCount < 2) {
+            prepareSearchThenStart(model, temp, convId)
+            return
+        }
+
+        val seq = ++prepareSeq
+        prepareJob?.cancel()
+        compressing = true
+        val toFold = conv.messages.subList(conv.summaryCount, foldCount)
+        val oldSummary = conv.summary
+        val prompt = buildString {
+            if (oldSummary.isNotBlank()) {
+                append("此前已有的摘要：\n").append(oldSummary.trim()).append("\n\n")
+            }
+            append("需要合并进摘要的对话内容：\n")
+            toFold.forEach { m ->
+                val who = if (m.role == "assistant") "助手" else "用户"
+                val body = m.content.trim().ifBlank { if (m.images.isNotEmpty()) "（发送了图片）" else "" }
+                if (body.isNotBlank()) {
+                    append(who).append("：").append(body.take(3000)).append("\n\n")
+                }
+            }
+        }
+        prepareJob = scope.launch {
+            try {
+                val sys = "你是对话压缩助手。请把较早的对话内容压缩成一段简洁、准确的中文摘要，保留关键事实、用户偏好与身份信息、已确认的决定、重要数字和尚未解决的问题，删除寒暄与重复内容。" +
+                    "只输出摘要正文，不超过 400 字，不要输出标题或解释。"
+                val res = ChatApi.complete(
+                    model,
+                    listOf(ChatTurn("system", sys), ChatTurn("user", prompt)),
+                    maxTokens = 600
+                )
+                if (seq == prepareSeq) {
+                    val summary = res.trim()
+                    val stillExists = conversations.any { it.id == convId }
+                    if (summary.isNotBlank() && stillExists) {
+                        updateConv(convId) { it.copy(summary = summary, summaryCount = foldCount) }
+                        store.saveConversations(conversations)
+                        toast("已自动压缩 $foldCount 条较早消息")
+                    }
+                }
+            } catch (_: Throwable) {
+                // 压缩失败不阻塞正常对话，继续按原文上下文发送
+            } finally {
+                if (seq == prepareSeq) {
+                    compressing = false
+                    prepareJob = null
+                    if (!streaming && conversations.any { it.id == convId }) {
+                        prepareSearchThenStart(model, temp, convId)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startGeneration(model: ModelProfile, temp: Boolean, convId: String?, searchContext: String = "") {
+        val placeholder = ChatMessage(
+            role = "assistant",
+            content = "",
+            modelName = model.name.ifBlank { model.modelId },
+            createdAt = System.currentTimeMillis()
+        )
+        appendTo(temp, convId, placeholder)
+        val target = Target(temp, convId, placeholder.id)
+        streamTarget = target
+        streaming = true
+        streamingMessageId = placeholder.id
+
+        val conv = if (temp) null else conversations.firstOrNull { it.id == convId }
+        val history = if (temp) tempMessages else conv?.messages.orEmpty()
+        val persona = if (temp) tempPersona else conv?.persona.orEmpty()
+        val turns = buildTurns(
+            model,
+            history,
+            placeholder.id,
+            summary = conv?.summary.orEmpty(),
+            summaryCount = conv?.summaryCount ?: 0,
+            persona = persona,
+            searchContext = searchContext
+        )
+
+        streamHandle = ChatApi.streamChat(
+            profile = model,
+            turns = turns,
+            onDelta = { content, reasoning ->
+                if (streamTarget == target) {
+                    updateMessage(target) {
+                        it.copy(content = it.content + content, reasoning = it.reasoning + reasoning)
+                    }
+                }
+            },
+            onDone = { error -> finishGeneration(target, error, model) }
+        )
+    }
+
+    private fun finishGeneration(target: Target, error: String?, model: ModelProfile) {
+        if (streamTarget != target) return
+        streaming = false
+        streamingMessageId = null
+        streamHandle = null
+        streamTarget = null
+
+        val now = System.currentTimeMillis()
+        var finalContent = ""
+        var userText = ""
+        updateMessage(target) { m ->
+            val cleaned = m.copy(
+                durationMs = (now - m.createdAt).coerceAtLeast(0),
+                error = when {
+                    error != null -> error
+                    m.content.isBlank() && m.reasoning.isBlank() -> "模型没有返回内容"
+                    m.content.isBlank() -> "模型只输出了思考过程，没有生成正文（可尝试调大「最大输出 Token」）"
+                    else -> null
+                }
+            )
+            finalContent = cleaned.content
+            cleaned
+        }
+        if (!target.temp) store.saveConversations(conversations)
+
+        if (error == null && finalContent.isNotBlank() && !target.temp) {
+            // 找到本轮用户输入，用于自动记忆
+            val list = if (target.temp) tempMessages else conversations.firstOrNull { it.id == target.convId }?.messages.orEmpty()
+            val idx = list.indexOfFirst { it.id == target.msgId }
+            if (idx > 0) {
+                val user = list.subList(0, idx).lastOrNull { it.role == "user" }
+                userText = user?.content.orEmpty()
+            }
+            if (userText.isNotBlank() && settings.autoMemory) {
+                extractMemories(model, userText, finalContent)
+            }
+        }
+    }
+
+    fun stopStreaming() {
+        prepareSeq++
+        prepareJob?.cancel()
+        prepareJob = null
+        compressing = false
+        searchSeq++
+        searchJob?.cancel()
+        searchJob = null
+        searching = false
+        searchingQuery = ""
+        val target = streamTarget
+        val handle = streamHandle
+        streamTarget = null
+        streamHandle = null
+        if (target == null) {
+            streaming = false
+            streamingMessageId = null
+            return
+        }
+        handle?.cancel()
+        streaming = false
+        streamingMessageId = null
+        var blank = false
+        updateMessage(target) { m ->
+            blank = m.content.isBlank() && m.reasoning.isBlank()
+            m.copy(durationMs = (System.currentTimeMillis() - m.createdAt).coerceAtLeast(0))
+        }
+        if (blank) {
+            removeMessage(target)
+        } else if (!target.temp) {
+            store.saveConversations(conversations)
+        }
+    }
+
+    fun deleteMessage(id: String) {
+        if (streaming && streamingMessageId == id) return
+        val temp = tempMode
+        val cid = if (temp) null else activeConversationId
+        removeMessage(Target(temp, cid, id))
+    }
+
+    fun regenerate() {
+        if (streaming || compressing || searching) return
+        val model = currentModel
+        if (model == null) {
+            toast("请先添加并选择模型")
+            return
+        }
+        val list = messages
+        val last = list.lastOrNull()
+        if (last == null || last.role != "assistant") return
+        val temp = tempMode
+        val convId = if (temp) null else activeConversationId
+        removeMessage(Target(temp, convId, last.id))
+        requestGeneration(model, temp, convId)
+    }
+
+    /** 修改一条已发送的用户消息，截断它之后的回复并重新生成 */
+    fun editAndResend(messageId: String, newText: String) {
+        val content = newText.trim()
+        if (content.isEmpty()) return
+        val model = currentModel
+        if (model == null) {
+            toast("请先添加并选择模型")
+            return
+        }
+        if (streaming || compressing || searching) stopStreaming()
+        val temp = tempMode
+        val list = messages
+        val idx = list.indexOfFirst { it.id == messageId && it.role == "user" }
+        if (idx < 0) return
+        val edited = list[idx].copy(content = content)
+        if (temp) {
+            tempMessages = list.take(idx) + edited
+            requestGeneration(model, true, null)
+            return
+        }
+        val cid = activeConversationId ?: return
+        val now = System.currentTimeMillis()
+        updateConv(cid) { conv ->
+            val updated = conv.messages.take(idx) + edited
+            conv.copy(
+                messages = updated,
+                updatedAt = now,
+                title = if (idx == 0) titleOf(content, edited.images.isNotEmpty()) else conv.title,
+                summary = if (conv.summaryCount > updated.size) "" else conv.summary,
+                summaryCount = conv.summaryCount.coerceAtMost(updated.size)
+            )
+        }
+        store.saveConversations(conversations)
+        requestGeneration(model, false, cid)
+    }
+
+    /** 导出当前对话为 Markdown 或纯文本 */
+    fun buildExportText(markdown: Boolean): String {
+        val title = when {
+            tempMode -> "临时对话"
+            else -> activeConversation?.title?.ifBlank { "未命名对话" } ?: "未命名对话"
+        }
+        return Export.build(title, messages, markdown)
+    }
+
+    // ---------- 提示词测试与模型列表 ----------
+    suspend fun testConnection(profile: ModelProfile): Result<Long> = runCatching {
+        val start = System.currentTimeMillis()
+        ChatApi.complete(
+            profile.copy(maxTokens = 16, temperature = 0f),
+            listOf(
+                ChatTurn("system", "只回复 OK"),
+                ChatTurn("user", "ping")
+            ),
+            maxTokens = 16
+        )
+        System.currentTimeMillis() - start
+    }
+
+    suspend fun fetchModelIds(profile: ModelProfile): Result<List<String>> = runCatching {
+        ChatApi.fetchModels(profile).also { list ->
+            if (list.isNotEmpty()) cacheModelsFor(profile.baseUrl, list)
+        }
+    }
+
+    // ---------- 记忆 ----------
+    fun addMemory(content: String, source: String = "手动") {
+        val t = content.trim()
+        if (t.isEmpty()) return
+        memories = memories + MemoryItem(content = t, source = source)
+        store.saveMemories(memories)
+    }
+
+    fun updateMemory(id: String, content: String) {
+        val t = content.trim()
+        if (t.isEmpty()) return
+        memories = memories.map { if (it.id == id) it.copy(content = t) else it }
+        store.saveMemories(memories)
+    }
+
+    fun deleteMemory(id: String) {
+        memories = memories.filterNot { it.id == id }
+        store.saveMemories(memories)
+    }
+
+    fun clearMemories() {
+        memories = emptyList()
+        store.saveMemories(memories)
+    }
+
+    private fun normalizeMemory(s: String): String =
+        s.lowercase().replace(Regex("[\\s，。,.!！?？、;；:：\"'“”‘’]"), "")
+
+    private fun extractMemories(model: ModelProfile, userText: String, assistantText: String) {
+        if (extractingMemory) return
+        extractingMemory = true
+        scope.launch {
+            try {
+                val existing = memories.takeLast(60).joinToString("\n") { "- ${it.content}" }.ifBlank { "（无）" }
+                val sys = "你是记忆整理助手。请从对话中提取值得长期保存的用户个人信息（如所在城市、职业或身份、拥有的设备、常用工具、偏好、长期目标、重要约定等）。" +
+                    "只输出需要新增的信息，每条一行，以“- ”开头；不要重复已有记忆；没有值得记录的内容就只输出：无。不要输出任何解释。"
+                val prompt = "已有记忆：\n$existing\n\n本轮对话：\n用户：${userText.take(1500)}\n助手：${assistantText.take(1500)}\n\n请提取需要新增的记忆："
+                val res = ChatApi.complete(
+                    model,
+                    listOf(ChatTurn("system", sys), ChatTurn("user", prompt)),
+                    maxTokens = 240
+                )
+                val existingNorm = memories.map { normalizeMemory(it.content) }.toMutableList()
+                val added = mutableListOf<MemoryItem>()
+                res.lines().forEach { raw ->
+                    var line = raw.trim()
+                    line = line.removePrefix("-").removePrefix("•").removePrefix("*").removePrefix("·").trim()
+                    line = line.replace(Regex("^\\d+[.、)]\\s*"), "").trim()
+                    if (line.length !in 3..90) return@forEach
+                    if (line in listOf("无", "没有", "暂无", "None", "none", "N/A")) return@forEach
+                    val norm = normalizeMemory(line)
+                    if (norm.isBlank()) return@forEach
+                    if (existingNorm.any { it == norm || it.contains(norm) || norm.contains(it) }) return@forEach
+                    existingNorm.add(norm)
+                    added.add(MemoryItem(content = line, source = "自动"))
+                    if (added.size >= 3) return@forEach
+                }
+                if (added.isNotEmpty() && memories.size < 150) {
+                    memories = memories + added.take(3)
+                    store.saveMemories(memories)
+                }
+            } catch (_: Throwable) {
+                // 自动记忆失败时静默处理，不打扰对话
+            } finally {
+                extractingMemory = false
+            }
+        }
+    }
+
+    // ---------- 设置 ----------
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        settings = transform(settings)
+        store.saveSettings(settings)
+    }
+
+    fun pickBackground(uri: Uri) {
+        scope.launch {
+            val path = Images.saveBackground(appContext, uri)
+            if (path != null) {
+                updateSettings { it.copy(bgMode = "custom", bgImage = path) }
+                toast("背景已更新")
+            } else {
+                toast("背景图片处理失败")
+            }
+        }
+    }
+
+    fun clearBackground() {
+        updateSettings { it.copy(bgMode = "plain", bgImage = "") }
+    }
+
+    fun resetEverything() {
+        stopStreaming()
+        runCatching { File(appContext.filesDir, "custom_bg.jpg").delete() }
+        store.clearAllData()
+        models = emptyList()
+        currentModelId = ""
+        conversations = emptyList()
+        activeConversationId = null
+        memories = emptyList()
+        settings = AppSettings()
+        providerModels = emptyMap()
+        store.saveProviderModels(providerModels)
+        tempMode = false
+        tempMessages = emptyList()
+        pendingImages = emptyList()
+        pendingFiles = emptyList()
+        pendingPersona = ""
+        tempPersona = ""
+        store.saveModels(models)
+        store.saveSettings(settings)
+    }
+
+    fun resetSettingsOnly() {
+        val keepAuto = settings.copy(
+            themeMode = AppSettings().themeMode,
+            themeColor = AppSettings().themeColor,
+            dynamicColor = false,
+            fontScale = 1f,
+            bgMode = "plain",
+            bgImage = "",
+            generationAnim = AppSettings().generationAnim,
+            generationAnimSpeed = AppSettings().generationAnimSpeed
+        )
+        settings = keepAuto
+        store.saveSettings(settings)
+    }
+}
