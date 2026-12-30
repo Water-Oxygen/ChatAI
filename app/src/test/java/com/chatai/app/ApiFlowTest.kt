@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.chatai.app.data.ChatMessage
 import com.chatai.app.data.ModelProfile
 import com.chatai.app.util.Export
+import com.chatai.app.util.WebSearch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -52,7 +53,10 @@ class ApiFlowTest {
         return sb.toString()
     }
 
-    private inner class MockServer(private val counter: AtomicInteger) {
+    private inner class MockServer(
+        private val counter: AtomicInteger,
+        private val plannerReply: ((String) -> String)? = null
+    ) {
         private val socket = ServerSocket(0)
         private val running = java.util.concurrent.atomic.AtomicBoolean(true)
         val port: Int get() = socket.localPort
@@ -123,6 +127,9 @@ class ApiFlowTest {
                 } else {
                     val content = when {
                         first.contains("对话压缩助手") -> "用户住在杭州，使用一台安卓手机，喜欢简洁的回答。"
+                        first.contains("联网搜索助手") || first.contains("搜索关键词助手") -> plannerReply?.invoke(
+                            messages.optJSONObject(1)?.optString("content").orEmpty()
+                        ) ?: "搜索：需要\n关键词：杭州 周末 好去处\n关键词：杭州 周末 天气\n打开网页：需要"
                         first.contains("记忆整理") -> "- 用户住在杭州\n- 用户使用一台安卓手机\n- 用户喜欢简洁的回答"
                         else -> "OK"
                     }
@@ -144,7 +151,20 @@ class ApiFlowTest {
         }
     }
 
-    private fun startServer(counter: AtomicInteger): MockServer = MockServer(counter)
+    private fun startServer(
+        counter: AtomicInteger,
+        plannerReply: ((String) -> String)? = null
+    ): MockServer = MockServer(counter, plannerReply)
+
+    private fun waitIdle(state: AppState, timeoutMs: Long = 12000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(30)
+            if (!state.searching && !state.streaming && !state.compressing && !state.openingPages) break
+        }
+        repeat(10) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+    }
 
     @Test
     fun streamMemoryAndTempChatFlow() {
@@ -506,6 +526,131 @@ class ApiFlowTest {
             val newest = persisted.history.maxByOrNull { it.createdAt }!!
             reloaded.switchMessageVersion(persisted.id, newest.id)
             assertEquals(newest.content, reloaded.messages.last().content)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun searchUsesAiGeneratedQueries() {
+        val server = startServer(AtomicInteger(0))
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            val captured = mutableListOf<String>()
+            state.searchExecutor = { q, _ ->
+                captured.add(q)
+                listOf(WebSearch.Result("标题：$q", "https://example.com/${captured.size}", "摘要：$q"))
+            }
+            val opened = mutableListOf<String>()
+            state.pageFetcher = { url, _ ->
+                opened.add(url)
+                "西湖适合周末带孩子散步，这是抓取到的网页正文。"
+            }
+            state.sendMessage("周末带孩子去哪玩比较好？")
+            waitIdle(state)
+            assertFalse("搜索应已结束", state.searching)
+            assertEquals("应使用模型生成的搜索词", listOf("杭州 周末 好去处", "杭州 周末 天气"), captured)
+            assertFalse("不应直接拿用户原话去搜", captured.contains("周末带孩子去哪玩比较好？"))
+            val queryRequests = synchronized(server.requests) {
+                server.requests.count { it.toString().contains("联网搜索助手") }
+            }
+            assertTrue("应调用模型判断是否需要搜索: $queryRequests", queryRequests >= 1)
+            assertTrue("搜索结果应注入系统提示词", server.lastSystemPrompt.contains("杭州 周末 好去处"))
+            assertTrue("搜索结果应注入系统提示词", server.lastSystemPrompt.contains("example.com"))
+            assertEquals("模型要求打开网页时应抓取搜索结果正文", 2, opened.size)
+            assertTrue("网页正文应注入系统提示词", server.lastSystemPrompt.contains("西湖适合周末带孩子散步"))
+            assertTrue(state.messages.last().content.contains("流式输出"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun searchSkippedWhenAiDecidesNoSearchNeeded() {
+        val server = startServer(AtomicInteger(0)) { "搜索：不需要" }
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            var searched = 0
+            var opened = 0
+            state.searchExecutor = { _, _ ->
+                searched++
+                emptyList()
+            }
+            state.pageFetcher = { _, _ ->
+                opened++
+                null
+            }
+            state.sendMessage("你好，简单介绍一下你自己")
+            waitIdle(state)
+            assertEquals("模型判断无需搜索时不应调用必应", 0, searched)
+            assertEquals("模型判断无需搜索时不应打开网页", 0, opened)
+            assertFalse("不应注入搜索结果", server.lastSystemPrompt.contains("网页结果"))
+            assertTrue(state.messages.last().content.contains("流式输出"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun pagesNotOpenedWhenAiSaysNoNeed() {
+        val server = startServer(AtomicInteger(0)) {
+            "搜索：需要\n关键词：水的沸点\n打开网页：不需要"
+        }
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            val captured = mutableListOf<String>()
+            var opened = 0
+            state.searchExecutor = { q, _ ->
+                captured.add(q)
+                listOf(WebSearch.Result("水的沸点", "https://example.com/boil", "标准大气压下是 100℃"))
+            }
+            state.pageFetcher = { _, _ ->
+                opened++
+                "不应出现的网页正文"
+            }
+            state.sendMessage("标准大气压下水的沸点是多少？")
+            waitIdle(state)
+            assertEquals(listOf("水的沸点"), captured)
+            assertEquals("模型说不需要打开网页时不应抓取正文", 0, opened)
+            assertTrue("搜索摘要应注入系统提示词", server.lastSystemPrompt.contains("标准大气压下是 100℃"))
+            assertFalse("不应注入网页正文", server.lastSystemPrompt.contains("不应出现的网页正文"))
+            assertTrue(state.messages.last().content.contains("流式输出"))
         } finally {
             server.stop()
         }

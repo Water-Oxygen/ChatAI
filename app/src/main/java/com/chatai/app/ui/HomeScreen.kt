@@ -306,7 +306,11 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "正在用必应搜索「${state.searchingQuery}」…",
+                        text = when {
+                            state.openingPages -> "正在打开网页查看详细内容…"
+                            state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
+                            else -> "正在用必应搜索「${state.searchingQuery}」…"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         maxLines = 1,
@@ -598,7 +602,7 @@ private fun HomeTopBar(
                 }
             }
             val subtitle = when {
-                state.searching -> "正在搜索网页…"
+                state.searching -> if (state.openingPages) "正在打开网页查看…" else "正在搜索网页…"
                 state.streaming -> "正在回复…"
                 state.currentModel != null -> {
                     val m = state.currentModel!!

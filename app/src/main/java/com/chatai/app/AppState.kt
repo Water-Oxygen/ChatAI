@@ -23,12 +23,17 @@ import com.chatai.app.util.Images
 import com.chatai.app.util.TextFiles
 import com.chatai.app.util.WebSearch
 import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,6 +84,9 @@ class AppState(context: Context) {
         private set
     var searchingQuery by mutableStateOf("")
         private set
+    /** 模型决定打开网页后，正在抓取网页正文 */
+    var openingPages by mutableStateOf(false)
+        private set
 
     // 轻提示
     var toastMessage by mutableStateOf<String?>(null)
@@ -94,10 +102,19 @@ class AppState(context: Context) {
     private var searchJob: Job? = null
     private var searchSeq = 0
 
+    /** 实际执行网页搜索的函数，默认走必应；测试时可替换 */
+    internal var searchExecutor: suspend (String, Int) -> List<WebSearch.Result> =
+        { query, limit -> WebSearch.search(query, limit) }
+
+    /** 抓取网页正文的函数，默认走必应结果的网页；测试时可替换 */
+    internal var pageFetcher: suspend (String, Int) -> String? =
+        { url, maxChars -> WebSearch.fetchPage(url, maxChars) }
+
     private companion object {
         const val KEEP_RECENT_MESSAGES = 6
         const val DEFAULT_CONTEXT_WINDOW = 32_000
         const val COMPRESS_RATIO = 0.6f
+        const val MAX_SEARCH_PAGES = 3
     }
 
     private data class Target(val temp: Boolean, val convId: String?, val msgId: String)
@@ -608,7 +625,52 @@ class AppState(context: Context) {
         return estimateTokens(m.content) + img
     }
 
-    /** 如需联网搜索，先获取必应结果，再把结果注入系统提示词开始生成 */
+    /** 让模型判断是否需要联网搜索、生成 1~3 组搜索关键词，并决定是否打开网页查看正文 */
+    private suspend fun generateSearchPlan(
+        model: ModelProfile,
+        history: List<ChatMessage>,
+        summary: String,
+        persona: String,
+        question: String
+    ): WebSearch.Decision {
+        val context = buildString {
+            if (persona.isNotBlank()) append("对话人设：").append(persona.trim().take(200)).append("\n")
+            if (summary.isNotBlank()) append("较早对话摘要：").append(summary.trim().take(600)).append("\n")
+            val recent = history
+                .filter { (it.role == "user" || it.role == "assistant") && it.content.isNotBlank() }
+                .takeLast(8)
+            if (recent.isNotEmpty()) {
+                append("最近的对话：\n")
+                recent.forEach { m ->
+                    val who = if (m.role == "assistant") "助手" else "用户"
+                    val body = m.content.substringBefore("【文件：").trim().take(400)
+                    if (body.isNotBlank()) append(who).append("：").append(body).append("\n")
+                }
+                append("\n")
+            }
+            append("用户当前问题：").append(question.take(500))
+        }
+        val system = "你是联网搜索助手。请判断：要准确回答用户当前问题，是否需要联网搜索最新信息或你自己不确定的信息。" +
+            "需要搜索时，根据问题与对话上下文提炼 1 到 3 组最适合在必应搜索的关键词，追问时补全指代对象，不要照抄原句；" +
+            "并判断是否需要打开搜索结果中的网页阅读正文：问题涉及新闻、具体数据、教程步骤、原文细节、对比评测或需要准确引用时填「需要」，" +
+            "只需简单事实、常识或看搜索摘要就能回答时填「不需要」。" +
+            "严格按以下格式输出，不要编号、引号、解释或输出其他内容：\n" +
+            "搜索：需要 或 不需要\n" +
+            "关键词：第一组\n" +
+            "关键词：第二组\n" +
+            "打开网页：需要 或 不需要\n" +
+            "如果不需要搜索，只输出一行：搜索：不需要"
+        // 决策不需要思考模式，避免返回大段推理内容
+        val queryModel = model.copy(thinkingEnabled = false, searchEnabled = false)
+        val raw = ChatApi.complete(
+            queryModel,
+            listOf(ChatTurn("system", system), ChatTurn("user", context)),
+            maxTokens = 160
+        )
+        return WebSearch.parseDecision(raw, question)
+    }
+
+    /** 联网流程：由模型决定是否搜索、用什么词搜；需要时打开网页读取正文，结果注入系统提示词后开始生成 */
     private fun prepareSearchThenStart(
         model: ModelProfile,
         temp: Boolean,
@@ -621,31 +683,99 @@ class AppState(context: Context) {
         if (!model.searchEnabled) {
             searching = false
             searchingQuery = ""
+            openingPages = false
             startGeneration(model, temp, convId, "", reuseId)
             return
         }
-        val history = if (temp) tempMessages else conversations.firstOrNull { it.id == convId }?.messages.orEmpty()
+        val conv = if (temp) null else conversations.firstOrNull { it.id == convId }
+        val history = if (temp) tempMessages else conv?.messages.orEmpty()
         val rawQuery = history.lastOrNull { it.role == "user" && it.content.isNotBlank() }?.content.orEmpty()
-        val query = rawQuery.substringBefore("【文件：").trim()
-        if (query.isBlank()) {
+        val question = rawQuery.substringBefore("【文件：").trim()
+        if (question.isBlank()) {
             searching = false
             searchingQuery = ""
+            openingPages = false
             startGeneration(model, temp, convId, "", reuseId)
             return
         }
+        val summary = conv?.summary.orEmpty()
+        val persona = if (temp) tempPersona else conv?.persona.orEmpty()
         searching = true
-        searchingQuery = query.take(50)
+        searchingQuery = ""
+        openingPages = false
         searchJob = scope.launch {
             var ctx = ""
             try {
-                val results = WebSearch.search(query.take(200))
-                if (results.isNotEmpty()) ctx = WebSearch.formatContext(query, results)
+                // 1. 由模型决定是否搜索、用什么词搜、要不要打开网页看正文；失败时回退到用原话搜索
+                val plan = try {
+                    generateSearchPlan(model, history, summary, persona, question)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    WebSearch.parseDecision("", question)
+                }
+                if (seq != searchSeq) return@launch
+                if (!plan.needSearch || plan.queries.isEmpty()) {
+                    return@launch
+                }
+                searchingQuery = plan.queries.joinToString(" · ").take(60)
+
+                // 2. 用生成的搜索词在本地搜索，合并去重
+                val all = mutableListOf<WebSearch.Result>()
+                val seen = mutableSetOf<String>()
+                var lastError: String? = null
+                for (q in plan.queries) {
+                    if (seq != searchSeq) return@launch
+                    try {
+                        val results = searchExecutor(q, 5)
+                        results.forEach { r -> if (seen.add(r.url)) all.add(r) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        lastError = e.message ?: "请检查网络"
+                    }
+                }
+                if (all.isEmpty()) {
+                    if (lastError != null && seq == searchSeq) toast("联网搜索失败：$lastError")
+                    return@launch
+                }
+
+                // 3. 模型认为需要打开网页时，抓取靠前的几个网页正文，提升信息完整度
+                var results: List<WebSearch.Result> = all
+                if (plan.openPages && all.isNotEmpty()) {
+                    val pages = all.take(MAX_SEARCH_PAGES)
+                    openingPages = true
+                    val contents = coroutineScope {
+                        pages.map { r ->
+                            async {
+                                try {
+                                    withTimeoutOrNull(7000) { pageFetcher(r.url, 1600) }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    if (seq != searchSeq) return@launch
+                    openingPages = false
+                    val opened = pages.mapIndexed { i, r ->
+                        val body = contents[i]
+                        if (body.isNullOrBlank()) r else r.copy(content = body)
+                    }
+                    results = opened + all.drop(pages.size)
+                }
+                ctx = WebSearch.formatContext(plan.queries, results.take(10))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 if (seq == searchSeq) toast("联网搜索失败：${e.message ?: "请检查网络"}")
             } finally {
                 if (seq == searchSeq) {
                     searching = false
                     searchingQuery = ""
+                    openingPages = false
                     searchJob = null
                     val exists = temp || conversations.any { it.id == convId }
                     if (!streaming && !compressing && exists) {
@@ -840,6 +970,7 @@ class AppState(context: Context) {
         searchJob = null
         searching = false
         searchingQuery = ""
+        openingPages = false
         val target = streamTarget
         val handle = streamHandle
         streamTarget = null
