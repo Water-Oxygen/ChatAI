@@ -275,4 +275,29 @@ print(quick_sort([3, 6, 8, 10, 1, 2, 1]))
         capture("19_settings_compress")
         rule.onNodeWithContentDescription("返回").performClick()
     }
+
+    @Test
+    fun renderFileBubble() {
+        seed()
+        val prefs = rule.activity.getSharedPreferences("chatai_store", Context.MODE_PRIVATE)
+        val convs = JSONArray(prefs.getString("conversations", "[]"))
+        val conv = convs.getJSONObject(0)
+        val msgs = conv.getJSONArray("messages")
+        msgs.put(
+            msgObj(
+                "u3", "user",
+                "帮我总结一下这个文件\n\n【文件：会议纪要.txt】\n```\n时间：周三下午\n议题：新版本发布\n结论：周五上线\n```"
+            )
+        )
+        msgs.put(msgObj("a3", "assistant", "会议纪要显示：周三下午讨论了**新版本发布**，结论是周五上线。", model = "DeepSeek V3", dur = 1200))
+        conv.put("messages", msgs)
+        convs.put(0, conv)
+        prefs.edit().putString("conversations", convs.toString()).commit()
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+
+        capture("20_file_bubble")
+        rule.onNodeWithText("会议纪要.txt").performClick()
+        capture("20b_file_preview")
+    }
 }

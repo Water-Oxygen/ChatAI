@@ -108,6 +108,7 @@ import androidx.core.content.FileProvider
 import com.chatai.app.AppState
 import com.chatai.app.data.ChatMessage
 import com.chatai.app.util.Images
+import com.chatai.app.util.TextFiles
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -130,6 +131,7 @@ fun HomeScreen(
     // 输入草稿随会话切换而重置
     var input by remember(state.activeConversationId, state.tempMode) { mutableStateOf("") }
     var previewImage by remember { mutableStateOf<String?>(null) }
+    var previewFile by remember { mutableStateOf<TextFiles.FilePart?>(null) }
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var versionTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -272,7 +274,8 @@ fun HomeScreen(
                             onRegenerate = { state.regenerate() },
                             onDelete = { deleteTarget = msg },
                             onVersions = { versionTarget = msg },
-                            onPreview = { previewImage = it }
+                            onPreview = { previewImage = it },
+                            onPreviewFile = { previewFile = it }
                         )
                     }
                 }
@@ -381,6 +384,80 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(24.dp))
                     )
+                }
+            }
+        }
+    }
+
+    // 文本文件预览
+    previewFile?.let { file ->
+        Dialog(
+            onDismissRequest = { previewFile = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                AppIcons.AttachFile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = file.name,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "文本文件 · ${file.content.length} 字符",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
+                    ) {
+                        Text(
+                            text = file.content,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(
+                            onClick = { previewFile = null },
+                            shape = RoundedCornerShape(50)
+                        ) { Text("关闭") }
+                    }
                 }
             }
         }
@@ -762,6 +839,7 @@ private fun MessageItem(
     onDelete: () -> Unit,
     onVersions: () -> Unit,
     onPreview: (String) -> Unit,
+    onPreviewFile: (TextFiles.FilePart) -> Unit,
     modifier: Modifier = Modifier,
     animStyle: String = "dots",
     animSpeed: Float = 1f
@@ -780,6 +858,7 @@ private fun MessageItem(
     )
 
     if (msg.role == "user") {
+        val split = remember(msg.content) { TextFiles.splitAttachments(msg.content) }
         Column(
             modifier = modifier
                 .fillMaxWidth()
@@ -795,7 +874,7 @@ private fun MessageItem(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(bottom = if (msg.content.isBlank()) 0.dp else 8.dp),
+                        .padding(bottom = if (split.text.isBlank() && split.files.isEmpty()) 0.dp else 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     msg.images.forEach { url ->
@@ -820,7 +899,22 @@ private fun MessageItem(
                     }
                 }
             }
-            if (msg.content.isNotBlank()) {
+            if (split.files.isNotEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = if (split.text.isBlank()) 0.dp else 8.dp)
+                ) {
+                    split.files.forEach { file ->
+                        AttachedFileCard(
+                            name = file.name,
+                            chars = file.content.length,
+                            onClick = { onPreviewFile(file) }
+                        )
+                    }
+                }
+            }
+            if (split.text.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(
                         topStart = 24.dp,
@@ -831,7 +925,7 @@ private fun MessageItem(
                     color = MaterialTheme.colorScheme.primary
                 ) {
                     Text(
-                        text = msg.content,
+                        text = split.text,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
@@ -971,6 +1065,54 @@ private fun MessageItem(
                     onRegenerate = onRegenerate,
                     onDelete = onDelete,
                     onVersions = onVersions
+                )
+            }
+        }
+    }
+}
+
+/** 用户消息里附带的文本文件卡片，点按可查看文件内容 */
+@Composable
+private fun AttachedFileCard(name: String, chars: Int, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    AppIcons.AttachFile,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.widthIn(max = 200.dp)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "文本文件 · $chars 字符",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

@@ -1,6 +1,15 @@
 package com.chatai.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -243,8 +254,23 @@ fun MarkdownText(
     val linkColor = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val codeFg = MaterialTheme.colorScheme.onSurface
+
+    // 每次有新字到达，都让末尾的几个字重新淡入一次，形成逐字浮现的效果
+    val reveal = remember { Animatable(1f) }
+    LaunchedEffect(if (streaming) text else "") {
+        if (streaming) {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, animationSpec = tween(durationMillis = 260, easing = LinearOutSlowInEasing))
+        } else {
+            reveal.snapTo(1f)
+        }
+    }
+    val progress = reveal.value
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { blockIndex, block ->
+            val isLastBlock = blockIndex == blocks.lastIndex
+            val animateTail = streaming && isLastBlock
             when (block) {
                 is MdBlock.Heading -> {
                     val style = when (block.level) {
@@ -255,14 +281,15 @@ fun MarkdownText(
                     }
                     val annotated = inlineAnnotated(block.text, color = color, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg, baseWeight = FontWeight.Bold)
                     Text(
-                        text = annotated,
+                        text = if (animateTail) annotated.withTailReveal(progress, color) else annotated,
                         style = style.copy(color = color, fontWeight = FontWeight.Bold),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 is MdBlock.Paragraph -> {
+                    val annotated = inlineAnnotated(block.text, color = color, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg)
                     Text(
-                        text = inlineAnnotated(block.text, color = color, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg),
+                        text = if (animateTail) annotated.withTailReveal(progress, color) else annotated,
                         style = MaterialTheme.typography.bodyLarge.copy(color = color),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -280,8 +307,10 @@ fun MarkdownText(
                                     ),
                                     modifier = Modifier.width(22.dp)
                                 )
+                                val annotated = inlineAnnotated(item, color = color, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg)
+                                val lastItem = idx == block.items.lastIndex
                                 Text(
-                                    text = inlineAnnotated(item, color = color, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg),
+                                    text = if (animateTail && lastItem) annotated.withTailReveal(progress, color) else annotated,
                                     style = MaterialTheme.typography.bodyLarge.copy(color = color),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -290,6 +319,8 @@ fun MarkdownText(
                     }
                 }
                 is MdBlock.Quote -> {
+                    val quoteColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    val annotated = inlineAnnotated(block.text, color = quoteColor, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg)
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
@@ -300,8 +331,8 @@ fun MarkdownText(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = inlineAnnotated(block.text, color = MaterialTheme.colorScheme.onSurfaceVariant, linkColor = linkColor, codeBg = codeBg, codeFg = codeFg),
-                            style = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                            text = if (animateTail) annotated.withTailReveal(progress, quoteColor) else annotated,
+                            style = MaterialTheme.typography.bodyLarge.copy(color = quoteColor),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -310,21 +341,46 @@ fun MarkdownText(
             }
         }
         if (streaming) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 1.dp, top = 1.dp)
-            ) {
-                GenerationAnimation(
-                    styleId = animStyle,
-                    speed = animSpeed,
-                    size = 18.dp
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "正在生成",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            // 闪烁的白色方块光标
+            val blink = rememberInfiniteTransition(label = "streamCursor")
+            val cursorAlpha by blink.animateFloat(
+                initialValue = 1f,
+                targetValue = 0.15f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = (500f / animSpeed.coerceIn(0.5f, 1.6f)).toInt().coerceAtLeast(160),
+                        easing = FastOutSlowInEasing
+                    ),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "cursorAlpha"
+            )
+            Box(
+                modifier = Modifier
+                    .padding(start = 2.dp, top = 1.dp)
+                    .width(9.dp)
+                    .height(18.dp)
+                    .graphicsLayer { alpha = cursorAlpha }
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(2.dp))
+            )
+        }
+    }
+}
+
+/** 把字符串末尾的若干字符按进度逐渐显现，progress 从 0 到 1 时末尾文字由淡变实 */
+private fun AnnotatedString.withTailReveal(progress: Float, baseColor: Color): AnnotatedString {
+    if (progress >= 0.995f || length == 0) return this
+    val count = minOf(length, 8)
+    val start = length - count
+    return buildAnnotatedString {
+        append(this@withTailReveal)
+        for (i in 0 until count) {
+            val f = (i + 1f) / count
+            val alpha = (1f - (1f - progress) * 0.75f * f).coerceIn(0f, 1f)
+            if (alpha < 0.995f) {
+                addStyle(SpanStyle(color = baseColor.copy(alpha = alpha)), start + i, start + i + 1)
             }
         }
     }

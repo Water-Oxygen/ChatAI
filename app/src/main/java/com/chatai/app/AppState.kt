@@ -20,6 +20,7 @@ import com.chatai.app.data.StreamHandle
 import com.chatai.app.data.normalizeBaseUrl
 import com.chatai.app.util.Export
 import com.chatai.app.util.Images
+import com.chatai.app.util.TextFiles
 import com.chatai.app.util.WebSearch
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CoroutineScope
@@ -442,10 +443,6 @@ class AppState(context: Context) {
     suspend fun attachFile(uri: Uri) {
         val resolver = appContext.contentResolver
         val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
-        if (mime.startsWith("image/")) {
-            attachImage(uri)
-            return
-        }
         val read = withContext(Dispatchers.IO) {
             runCatching {
                 var name = "未命名文件"
@@ -470,18 +467,24 @@ class AppState(context: Context) {
                     }
                     buf.toByteArray()
                 } ?: return@runCatching null
-                val text = String(bytes, Charsets.UTF_8)
-                // 二进制文件常含有 NUL 或大量替换字符，直接拒绝
-                val bad = text.count { it == '\u0000' || it == '\uFFFD' }
-                if (bad > text.length / 20 && bad > 2) return@runCatching null
-                name to text
+                name to bytes
             }.getOrNull()
         }
         if (read == null) {
-            toast("仅支持图片或纯文本文件（如 txt、md、json、csv、代码）")
+            toast("文件读取失败，请重试")
             return
         }
-        addPendingFile(read.first, read.second)
+        val (name, bytes) = read
+        if (mime.startsWith("image/") || TextFiles.looksLikeImage(bytes)) {
+            attachImage(uri)
+            return
+        }
+        val text = TextFiles.decode(bytes)
+        if (text == null) {
+            toast("暂不支持该文件：目前只能读取纯文本（txt、md、csv、json、代码等）和图片，PDF、Word、Excel、压缩包等二进制文件请先转成文本")
+            return
+        }
+        addPendingFile(name, text)
     }
 
     // ---------- 发送与生成 ----------
