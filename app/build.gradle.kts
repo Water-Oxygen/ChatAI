@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 版本规则：每次更新递增末位小版本号，满 10 进 1（如 1.0.9 -> 1.1.0）
-        versionCode = 12
-        versionName = "1.1.1"
+        versionCode = 13
+        versionName = "1.1.2"
     }
 
     signingConfigs {

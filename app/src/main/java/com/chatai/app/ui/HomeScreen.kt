@@ -839,8 +839,8 @@ private fun SearchStatusBanner(state: AppState, modifier: Modifier = Modifier) {
             Text(
                 text = when {
                     state.openingPages -> "正在查看网页…"
-                    state.searchingQuery.isBlank() -> "正在判断是否联网…"
-                    else -> "搜索「${state.searchingQuery.take(16)}」…"
+                    state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
+                    else -> "正在搜索「${state.searchingQuery.take(16)}」…"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
