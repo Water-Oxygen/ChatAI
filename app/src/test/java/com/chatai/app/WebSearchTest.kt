@@ -201,6 +201,72 @@ class WebSearchTest {
     }
 
     @Test
+    fun irrelevantResultsAreFilteredAndRanked() {
+        // 搜「3000元 游戏手机」时，汇率页、localhost:3000 只是靠数字 3000 命中，不应算相关
+        val query = "3000元 游戏手机"
+        val wise = WebSearch.Result(
+            "3,000 美元 兑人民币汇率 - Wise",
+            "https://wise.com/zh-cn/currency-converter/usd-cny",
+            "使用 Wise 汇率换算器查看汇率并将 3,000 USD 兑换为 CNY"
+        )
+        val localhost = WebSearch.Result(
+            "如何成功访问 http://localhost:3000? - CSDN博客",
+            "https://blog.csdn.net/m0_67616881/article/details/1",
+            "物理路径选择哪一个，才能访问 http://localhost:3000?"
+        )
+        val phone = WebSearch.Result(
+            "3000元游戏手机推荐（2026） - 知乎",
+            "https://zhuanlan.zhihu.com/p/123",
+            "3000元价位适合打游戏的手机推荐：小米、iQOO、红米等"
+        )
+        assertFalse("汇率页不应算相关", WebSearch.isRelevant(query, wise))
+        assertFalse("localhost:3000 页面不应算相关", WebSearch.isRelevant(query, localhost))
+        assertTrue("游戏手机推荐文章应算相关", WebSearch.isRelevant(query, phone))
+        assertTrue(
+            "相关结果得分应高于无关结果",
+            WebSearch.relevanceScore(query, phone) > WebSearch.relevanceScore(query, wise)
+        )
+
+        // 连写关键词（去掉空格）也能按词覆盖率排除公司简介、招聘页
+        val joined = "小米3000元游戏手机"
+        val company = WebSearch.Result(
+            "小米科技有限责任公司",
+            "https://baike.baidu.com/item/%E5%B0%8F%E7%B1%B3",
+            "2011年7月12日，小米创始团队正式亮相，宣布进军手机市场，小米手机1正式发布"
+        )
+        val game = WebSearch.Result(
+            "什么手机适合打游戏？（2026年游戏手机推荐） - 知乎",
+            "https://zhuanlan.zhihu.com/p/364771233",
+            "本文整理2026年适合打游戏的手机，价位涵盖1000元、2000元、3000元，品牌有小米等"
+        )
+        assertFalse("公司简介不应算相关", WebSearch.isRelevant(joined, company))
+        assertTrue("游戏手机推荐文章应算相关", WebSearch.isRelevant(joined, game))
+    }
+
+    @Test
+    fun channelRecruitAndTagPagesAreFilteredOut() {
+        val junk = listOf(
+            "https://m.mi.com/channel/28",
+            "https://www.mi.com/global/product-list/redmi/",
+            "https://hr.xiaomi.com/website/campus.html",
+            "https://t.bilibili.com/pages/nav/index",
+            "https://t.bilibili.com/tag/123"
+        )
+        junk.forEach { assertFalse("频道/产品列表/招聘/标签页应过滤：$it", WebSearch.isUsefulResult(it)) }
+    }
+
+    @Test
+    fun irrelevantPageContentIsRejected() {
+        val queries = listOf("3000元 游戏手机", "小米手机 游戏性能 价格")
+        val wiseBody = "使用 Wise 汇率换算器查看汇率并将 3,000 美元兑换为人民币，分析历史汇率图表获取实时汇率。"
+        assertFalse("汇率正文不应被当作资料", WebSearch.isRelevantContent(queries, wiseBody))
+        val localhostBody = "物理路径选择哪一个，才能访问 http://localhost:3000? 物理路径是指网站文件所在的文件夹。"
+        assertFalse("localhost 教程正文不应被当作资料", WebSearch.isRelevantContent(listOf("3000元 游戏手机"), localhostBody))
+        val goodBody = "2026年3000元游戏手机推荐：小米、红米等机型，主打游戏性能与续航，价格在3000元价位。"
+        assertTrue("游戏手机正文应被采用", WebSearch.isRelevantContent(queries, goodBody))
+    }
+
+    @Test
     fun formatNoResultExplainsSituation() {
         val text = WebSearch.formatNoResult(listOf("2026 开源大模型"), "搜索超时")
         assertTrue(text.contains("没有获取到任何有效网页结果"))

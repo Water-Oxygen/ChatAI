@@ -84,6 +84,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -217,20 +218,26 @@ fun HomeScreen(
             }
         }
     }
-    // 流式输出时平滑跟随底部：只补滚超出视口的高度，避免瞬移跳动
+    // 流式输出时平滑跟随底部：每帧按指数缓动补滚一部分超出视口的高度，
+    // 而不是一次 scrollBy 瞬移过去，文字增长时页面会连续顺滑地下滑
     val lastMessageId = messages.lastOrNull()?.id
     LaunchedEffect(state.streaming, followBottom, lastMessageId) {
-        if (!state.streaming || !followBottom || messages.isEmpty()) return@LaunchedEffect
-        snapshotFlow {
+        if (!followBottom || messages.isEmpty()) return@LaunchedEffect
+        val streaming = state.streaming
+        while (true) {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
-            if (last != null && last.index == info.totalItemsCount - 1) {
+            val overflow = if (last != null && last.index == info.totalItemsCount - 1) {
                 (last.offset + last.size) - info.viewportEndOffset
             } else 0
-        }.collect { overflow ->
             if (overflow > 0 && !listState.isScrollInProgress) {
-                listState.scrollBy(overflow.toFloat())
+                // 每帧向底部逼近 25%，并至少推进 1px；不会超过实际溢出量
+                val step = minOf(overflow.toFloat(), maxOf(1f, overflow * 0.25f))
+                listState.scrollBy(step)
             }
+            // 生成中持续跟随；生成结束后只把残余溢出补平就退出，避免漏掉最后几行
+            if (!streaming && (overflow <= 0 || listState.isScrollInProgress)) break
+            withFrameNanos { }
         }
     }
 

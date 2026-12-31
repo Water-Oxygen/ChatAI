@@ -28,6 +28,10 @@ object WebSearch {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    /** 必应桌面版页面结构稳定（b_algo），用桌面 UA 抓取，避免移动版改版导致解析不到结果 */
+    private const val UA_DESKTOP =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
     private data class SourceOutcome(
         val name: String,
         val results: List<Result>,
@@ -47,7 +51,13 @@ object WebSearch {
         suspend fun runSource(name: String, block: () -> List<Result>): SourceOutcome {
             return try {
                 val raw = block()
-                val kept = rankResults(raw.filter { isUsefulResult(it.url) })
+                val useful = raw.filter { isUsefulResult(it.url) }
+                val relevant = useful.filter { isRelevant(q, it) }
+                // 严格过滤后为空时退回「至少沾边」的结果，避免整个来源一条都不剩；完全无关的仍不保留
+                val kept = rankResults(
+                    if (relevant.isNotEmpty()) relevant else useful.filter { relevanceScore(q, it) > 0 },
+                    q
+                )
                 SourceOutcome(name, kept, raw.size, raw.size - kept.size, null)
             } catch (e: CancellationException) {
                 throw e
@@ -69,7 +79,7 @@ object WebSearch {
                         "${o.name} 失败（${o.error.message ?: o.error.javaClass.simpleName}）"
                     } else {
                         "${o.name} 原始 ${o.rawCount} 条/有效 ${o.results.size} 条" +
-                            if (o.dropped > 0) "（过滤 ${o.dropped} 条导航页）" else ""
+                            if (o.dropped > 0) "（过滤 ${o.dropped} 条无关或导航页）" else ""
                     }
                 }
             )
@@ -82,11 +92,14 @@ object WebSearch {
             } else {
                 listOf(bing.results, sogou.results, baidu.results)
             }
-            mergeSources(ordered, limit)
+            // 先把各来源的结果交替合并成候选池，再统一按与查询词的相关度排序，取最相关的 limit 条
+            val pool = mergeSources(ordered, limit * 3)
+            pool.sortedByDescending { relevanceScore(q, it) }.take(limit)
         }
     }
 
-    /** 必应搜索：优先使用 RSS 输出拿到干净的结构化结果，失败再解析普通网页；国内会 302 到 cn.bing.com，优先直连 */
+    /** 必应搜索：优先使用 RSS 输出拿到干净的结构化结果，失败再解析普通网页；
+     * 使用桌面 UA 与 mkt=zh-CN 获取与浏览器一致的中文结果；国内会 302 到 cn.bing.com，优先直连 */
     private fun searchBing(q: String, limit: Int): List<Result> {
         val query = "q=" + URLEncoder.encode(q, "UTF-8") + "&mkt=zh-CN&setlang=zh-Hans"
         var lastError: Throwable? = null
@@ -95,22 +108,26 @@ object WebSearch {
             try {
                 val rss = httpGet(
                     "$host/search?$query&format=rss&count=20",
-                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 800_000
+                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 1_500_000, ua = UA_DESKTOP
                 ).text
                 gotResponse = true
                 val results = parseBingRss(rss, limit)
                 if (results.isNotEmpty()) return results
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 lastError = e
             }
             try {
                 val html = httpGet(
-                    "$host/search?$query&count=10",
-                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 800_000
+                    "$host/search?$query&count=20",
+                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 1_500_000, ua = UA_DESKTOP
                 ).text
                 gotResponse = true
                 val results = parse(html, limit)
                 if (results.isNotEmpty()) return results
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 lastError = e
             }
@@ -160,8 +177,12 @@ object WebSearch {
         "shop", "store", "mall", "buy", "cart", "checkout", "search", "category", "categories",
         "login", "signin", "signup", "register", "account", "accounts", "passport",
         "member", "members", "profile", "download", "downloads", "compare", "aptitude",
-        "help", "faq", "service", "services"
+        "help", "faq", "service", "services",
+        "channel", "channels", "product-list", "productlist",
+        "campus", "recruit", "recruitment", "jobs", "careers", "zhaopin",
+        "tag", "tags", "pages"
     )
+    private val RECRUIT_HOSTS = listOf("zhaopin", "51job", "liepin", "zhipin", "lagou", "recruit", "campus")
     private val SUPPORT_DOC_SEGMENTS = setOf("kb", "article", "articles", "guide", "doc", "docs", "hc")
     private val INDEX_FILE = Regex("(index|default|home)\\.(html?|php|aspx|jsp)$")
     private val ACCOUNT_SUFFIX = Regex(".+-(account|accounts|login|signin)$")
@@ -181,7 +202,10 @@ object WebSearch {
             if (s in NAV_SEGMENTS || ACCOUNT_SUFFIX.matches(s)) return false
         }
         if (host.startsWith("account.") || host.startsWith("passport.") || host.startsWith("login.") ||
-            host.startsWith("store.") || host == "music.apple.com" || host == "apps.microsoft.com"
+            host.startsWith("store.") || host.startsWith("hr.") || host.startsWith("jobs.") ||
+            host.startsWith("job.") || host.startsWith("careers.") || host.startsWith("campus.") ||
+            RECRUIT_HOSTS.any { host.contains(it) } ||
+            host == "music.apple.com" || host == "apps.microsoft.com"
         ) return false
         if (host == "support.apple.com" || host == "support.microsoft.com" || host == "fuwu.mi.com") {
             val isDoc = segs.first() in SUPPORT_DOC_SEGMENTS || DOC_ID.matches(segs.last())
@@ -197,8 +221,126 @@ object WebSearch {
         return segs.size <= 1 && u.query.isNullOrBlank()
     }
 
-    private fun rankResults(results: List<Result>): List<Result> =
-        results.sortedBy { if (isShallowHub(it.url)) 1 else 0 }
+    private fun rankResults(results: List<Result>, query: String): List<Result> =
+        results.sortedWith(
+            compareByDescending<Result> { relevanceScore(query, it) }
+                .thenBy { if (isShallowHub(it.url)) 1 else 0 }
+        )
+
+    private val TOKEN_SPLIT = Regex("[\\s,，、;；:：/|()（）\\[\\]【】\"“”'‘’]+")
+    private val CJK_RUN = Regex("[\\u4e00-\\u9fff]+")
+    private val ALNUM_RUN = Regex("[a-z0-9]+")
+    private val QUERY_STOPWORDS = setOf(
+        "什么", "怎么", "怎样", "如何", "哪个", "哪些", "哪里", "多少", "为什么",
+        "推荐", "一下", "有没有", "可以", "帮我", "请问", "告诉", "最好", "比较",
+        "这个", "那个", "这些", "那些", "以及", "或者", "还是", "我们", "你们",
+        "关于", "目前", "现在", "最新", "值得", "购买", "值得买"
+    )
+    private val QUERY_UNITS = setOf("元", "块")
+
+    /** 查询按空格/标点拆出的一个词项组：anchors 是可匹配的中文词/切片与英文词，numeric 是纯数字 */
+    internal data class QueryTermGroup(val anchors: List<String>, val numeric: List<String>)
+
+    internal fun queryGroups(query: String): List<QueryTermGroup> {
+        val groups = mutableListOf<QueryTermGroup>()
+        val seen = mutableSetOf<String>()
+        fun addGroup(anchors: Collection<String>, numeric: Collection<String>) {
+            if (anchors.isEmpty() && numeric.isEmpty()) return
+            val key = anchors.joinToString("|") + "#" + numeric.joinToString("|")
+            if (seen.add(key)) groups.add(QueryTermGroup(anchors.toList(), numeric.toList()))
+        }
+        for (token in query.lowercase().split(TOKEN_SPLIT)) {
+            if (token.isBlank()) continue
+            CJK_RUN.findAll(token).forEach { m ->
+                // 中文按停用词切开后，长词拆成 2 字切片分组，让「小米3000元游戏手机」这类连写词也能按覆盖度判断相关性
+                var cleaned = m.value
+                for (w in QUERY_STOPWORDS) cleaned = cleaned.replace(w, " ")
+                for (seg in cleaned.split(' ').filter { it.isNotBlank() }) {
+                    when {
+                        seg.length == 1 -> if (seg in QUERY_UNITS) addGroup(listOf(seg), emptyList())
+                        seg.length == 2 -> addGroup(listOf(seg), emptyList())
+                        else -> for (i in 0 until seg.length - 1) {
+                            addGroup(listOf(seg.substring(i, i + 2)), emptyList())
+                        }
+                    }
+                }
+            }
+            ALNUM_RUN.findAll(token).forEach { m ->
+                val run = m.value
+                when {
+                    run.all { it.isDigit() } -> if (run.length >= 2) addGroup(emptyList(), listOf(run))
+                    run.length in 2..8 -> addGroup(listOf(run), emptyList())
+                    // 过长的拉丁连写（手动删空格造成如 redmiturbo）无法可靠匹配，避免整条查询判为不相关
+                    else -> Unit
+                }
+            }
+        }
+        return groups
+    }
+
+    private fun isCjkText(s: String): Boolean = s.any { it.code in 0x4E00..0x9FFF }
+
+    private fun compactDigits(text: String): String = text.replace(",", "").replace("，", "")
+
+    private fun groupHit(group: QueryTermGroup, text: String, compact: String): Boolean {
+        if (group.anchors.any { text.contains(it) }) return true
+        return group.numeric.any { compact.contains(it) }
+    }
+
+    /** 单个结果与查询词的相关度评分：标题命中权重高于摘要，完整词/英文词高于中文切片 */
+    internal fun relevanceScore(query: String, result: Result): Int {
+        val groups = queryGroups(query)
+        if (groups.isEmpty()) return 0
+        val title = result.title.lowercase()
+        val snippet = result.snippet.lowercase()
+        val compactTitle = compactDigits(title)
+        val compactSnippet = compactDigits(snippet)
+        var score = 0
+        for (g in groups) {
+            for (t in g.anchors) {
+                val w = if (isCjkText(t) && t.length <= 2) 2 else 4
+                if (title.contains(t)) score += w
+                if (snippet.contains(t)) score += maxOf(1, w / 2)
+            }
+            for (n in g.numeric) {
+                if (compactTitle.contains(n)) score += 1
+                if (compactSnippet.contains(n)) score += 1
+            }
+        }
+        return score
+    }
+
+    /** 结果是否与查询词相关：至少命中半数词项组，且命中真正的词（不能只靠数字或单字） */
+    internal fun isRelevant(query: String, result: Result): Boolean {
+        val groups = queryGroups(query)
+        if (groups.isEmpty()) return true
+        val text = (result.title + " " + result.snippet).lowercase()
+        val compact = compactDigits(text)
+        var matched = 0
+        var strong = false
+        for (g in groups) {
+            val strongHit = g.anchors.any { it.length >= 2 && text.contains(it) }
+            if (strongHit || groupHit(g, text, compact)) matched++
+            if (strongHit) strong = true
+        }
+        val hasStrongAnchor = groups.any { g -> g.anchors.any { it.length >= 2 } }
+        if (hasStrongAnchor && !strong) return false
+        return matched >= groups.size / 2 + 1
+    }
+
+    /** 判断网页正文是否和查询词有关，避免把无关正文（汇率、招聘、公司简介等）当作资料发给模型 */
+    internal fun isRelevantContent(queries: List<String>, content: String): Boolean {
+        val groups = queries.flatMap { queryGroups(it) }
+        if (groups.isEmpty()) return true
+        val text = content.lowercase()
+        val compact = compactDigits(text)
+        val hasStrongAnchor = groups.any { g -> g.anchors.any { it.length >= 2 } }
+        if (hasStrongAnchor) {
+            // 必须真的出现查询词里的某个词，只命中数字（如 localhost:3000、3,000 美元）不算
+            return groups.any { g -> g.anchors.any { it.length >= 2 && text.contains(it) } }
+        }
+        return groups.any { g -> groupHit(g, text, compact) }
+    }
 
     /** 多个来源按名次交替合并并去重，保证来源多样 */
     private fun mergeSources(sources: List<List<Result>>, limit: Int): List<Result> {
@@ -230,16 +372,16 @@ object WebSearch {
     private data class HttpPage(val text: String, val contentType: String)
 
     /** GET 请求页面，手动跟随重定向并保留 cookie（部分站点会 302 跳转并下发 cookie） */
-    private fun httpGet(url: String, connectTimeout: Int, readTimeout: Int, maxBytes: Int): HttpPage {
+    private fun httpGet(url: String, connectTimeout: Int, readTimeout: Int, maxBytes: Int, ua: String = UA): HttpPage {
         var current = url
         var cookie = ""
-        for (hop in 0..3) {
+        for (hop in 0..4) {
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 this.connectTimeout = connectTimeout
                 this.readTimeout = readTimeout
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", UA)
+                setRequestProperty("User-Agent", ua)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
                 // 不让服务器压缩，避免不同实现解压不一致导致解析不到结果
@@ -259,7 +401,7 @@ object WebSearch {
                     continue
                 }
                 if (code !in 200..299) throw IllegalStateException(tr("search.error.server_code", code))
-                val bytes = conn.inputStream.use { input ->
+                val rawBytes = conn.inputStream.use { input ->
                     val out = ByteArrayOutputStream()
                     val tmp = ByteArray(8192)
                     var total = 0
@@ -271,6 +413,12 @@ object WebSearch {
                     }
                     out.toByteArray()
                 }
+                // 部分移动网络代理会无视 identity 强制 gzip 压缩，这里检测魔数并解压，避免解析不到结果
+                val bytes = if (rawBytes.size > 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()) {
+                    runCatching {
+                        java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(rawBytes)).use { it.readBytes() }
+                    }.getOrDefault(rawBytes)
+                } else rawBytes
                 val contentType = conn.contentType.orEmpty()
                 return HttpPage(String(bytes, detectCharset(contentType, bytes)), contentType)
             } finally {
@@ -338,7 +486,9 @@ object WebSearch {
         for (m in Regex("<item>([\\s\\S]*?)</item>").findAll(xml)) {
             val item = m.groupValues[1]
             val title = plainText(readRssTag(item, "title"))
-            val link = decodeEntities(readRssTag(item, "link")).trim()
+            val rawLink = decodeEntities(readRssTag(item, "link")).trim()
+            val absLink = if (rawLink.startsWith("/")) "https://cn.bing.com$rawLink" else rawLink
+            val link = decodeBingUrl(absLink)
             if (title.isEmpty() || !link.startsWith("http")) continue
             if (link.contains("bing.com") || link.contains("microsoft.com")) continue
             if (!seen.add(link.trimEnd('/'))) continue

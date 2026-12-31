@@ -832,9 +832,13 @@ class AppState(context: Context) {
                                 "${it.title} | ${it.url}" + if (it.snippet.isNotBlank()) " | ${it.snippet.take(80)}" else ""
                             }
                         )
-                        results.forEach { r -> if (seen.add(r.url)) all.add(r) }
+                        // 与搜索词明显无关的结果（只靠数字命中的汇率页、端口页、招聘页等）不发给模型
+                        val kept = results.filter { WebSearch.isRelevant(q, it) }.ifEmpty { results }
+                        kept.forEach { r -> if (seen.add(r.url)) all.add(r) }
                     }
                 }
+                // 跨关键词统一按与搜索词的相关度排序，最贴近关键词的结果排在最前，打开正文时优先选中
+                all.sortByDescending { r -> plan.queries.maxOf { q -> WebSearch.relevanceScore(q, r) } }
                 if (all.isEmpty()) {
                     if (seq == searchSeq) {
                         if (lastError != null) toast(tr("toast.search_failed", lastError))
@@ -852,14 +856,15 @@ class AppState(context: Context) {
                     return@launch
                 }
 
-                // 3. 模型认为需要打开网页时，抓取靠前的几个网页正文，提升信息完整度
+                // 3. 模型认为需要打开网页时，抓取相关度靠前的网页正文；
+                // 正文必须真的和搜索词有关才采用，无关的（汇率、招聘、公司简介等）直接跳过
                 var results: List<WebSearch.Result> = all
                 var openedCount = 0
                 if (plan.openPages) {
-                    val pages = all.take(MAX_SEARCH_PAGES)
+                    val candidates = all.take(minOf(all.size, MAX_SEARCH_PAGES + 2))
                     openingPages = true
                     val contents = coroutineScope {
-                        pages.map { r ->
+                        candidates.map { r ->
                             async {
                                 try {
                                     withTimeoutOrNull(8000) { pageFetcher(r.url, 3000) }
@@ -873,20 +878,23 @@ class AppState(context: Context) {
                     }
                     if (seq != searchSeq) return@launch
                     openingPages = false
-                    pages.forEachIndexed { i, r ->
+                    val openedByUrl = mutableMapOf<String, WebSearch.Result>()
+                    candidates.forEachIndexed { i, r ->
                         val body = contents[i]
-                        if (body.isNullOrBlank()) {
-                            logDiag("网页", "打开失败或内容过短：${r.title} | ${r.url}")
-                        } else {
-                            openedCount++
-                            logDiag("网页", "已打开：${r.title} | ${r.url} | 正文 ${body.length} 字")
+                        when {
+                            openedByUrl.size >= MAX_SEARCH_PAGES -> Unit
+                            body.isNullOrBlank() ->
+                                logDiag("网页", "打开失败或内容过短：${r.title} | ${r.url}")
+                            !WebSearch.isRelevantContent(plan.queries, body) ->
+                                logDiag("网页", "正文与搜索词无关，已跳过：${r.title} | ${r.url}")
+                            else -> {
+                                openedCount++
+                                logDiag("网页", "已打开：${r.title} | ${r.url} | 正文 ${body.length} 字")
+                                openedByUrl[r.url] = r.copy(content = body)
+                            }
                         }
                     }
-                    val opened = pages.mapIndexed { i, r ->
-                        val body = contents[i]
-                        if (body.isNullOrBlank()) r else r.copy(content = body)
-                    }
-                    results = opened + all.drop(pages.size)
+                    results = all.map { openedByUrl[it.url] ?: it }
                 }
                 val picked = results.take(10)
                 ctx = WebSearch.formatContext(plan.queries, picked)

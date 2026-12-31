@@ -705,7 +705,9 @@ class ApiFlowTest {
             state.searchExecutor = { q, _ ->
                 listOf(WebSearch.Result("标题：$q", "https://example.com/${q.hashCode()}", "摘要：$q"))
             }
-            state.pageFetcher = { _, _ -> "这是抓取到的网页正文内容，用来验证日志是否记录了打开网页与注入结果。" }
+            state.pageFetcher = { _, _ ->
+                "杭州周末好去处推荐：西湖适合周末带孩子散步，这是抓取到的网页正文内容，用来验证日志是否记录了打开网页与注入结果。"
+            }
             state.sendMessage("周末带孩子去哪玩比较好？")
             waitIdle(state)
             val log = state.readDiagLog()
@@ -749,6 +751,74 @@ class ApiFlowTest {
                 server.lastMessagesText.contains("没有获取到任何有效网页结果")
             )
             assertTrue(state.messages.last().content.contains("流式输出"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun irrelevantSearchResultsAndPagesAreSkipped() {
+        val server = startServer(AtomicInteger(0)) {
+            "搜索：需要\n关键词：3000元 游戏手机\n打开网页：需要"
+        }
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("chatai_store", Context.MODE_PRIVATE).edit().clear().commit()
+            val state = AppState(ctx)
+            state.saveModel(
+                ModelProfile(
+                    name = "搜索模型",
+                    baseUrl = "http://127.0.0.1:${server.port}/v1",
+                    apiKey = "k",
+                    modelId = "mock-chat",
+                    searchEnabled = true
+                )
+            )
+            state.updateSettings { it.copy(autoMemory = false) }
+            state.searchExecutor = { _, _ ->
+                listOf(
+                    WebSearch.Result(
+                        "3,000 美元 兑人民币汇率 - Wise",
+                        "https://wise.com/zh-cn/currency-converter/usd-cny",
+                        "使用 Wise 汇率换算器查看汇率并将 3,000 USD 兑换为 CNY"
+                    ),
+                    WebSearch.Result(
+                        "如何成功访问 http://localhost:3000? - CSDN博客",
+                        "https://blog.csdn.net/m0_67616881/article/details/1",
+                        "物理路径选择哪一个，才能访问 http://localhost:3000?"
+                    ),
+                    WebSearch.Result(
+                        "3000元游戏手机推荐（2026） - 知乎",
+                        "https://zhuanlan.zhihu.com/p/123",
+                        "3000元价位适合打游戏的手机推荐：小米、iQOO、红米等"
+                    )
+                )
+            }
+            state.pageFetcher = { url, _ ->
+                when {
+                    url.contains("wise.com") ->
+                        "使用 Wise 汇率换算器查看汇率并将 3,000 美元兑换为人民币，分析历史汇率图表获取实时汇率。"
+                    url.contains("csdn.net") ->
+                        "物理路径选择哪一个，才能访问 http://localhost:3000? 物理路径是指网站文件所在的文件夹。"
+                    else ->
+                        "2026年3000元游戏手机推荐：小米、红米等机型，主打游戏性能与续航，游戏手机价格在3000元价位。"
+                }
+            }
+            state.sendMessage("3000元左右打游戏的手机有什么推荐？")
+            waitIdle(state)
+            val sent = server.lastMessagesText
+            assertFalse("不应把汇率页摘要发给模型", sent.contains("Wise"))
+            assertFalse("不应把 localhost:3000 页面摘要发给模型", sent.contains("localhost:3000"))
+            assertTrue("应保留与搜索词相关的结果", sent.contains("3000元游戏手机推荐"))
+            assertTrue("应注入相关的网页正文", sent.contains("主打游戏性能与续航"))
+            assertFalse("不应注入汇率的网页正文", sent.contains("汇率换算器"))
+            assertFalse("不应注入 localhost 的网页正文", sent.contains("物理路径"))
+            val trace = state.messages.last().search
+            assertTrue("应保存搜索记录", trace != null)
+            assertEquals(1, trace!!.hits.size)
+            assertEquals(1, trace.openedPages)
+            assertTrue(trace.hits[0].opened)
+            assertTrue(trace.hits[0].title.contains("游戏手机推荐"))
         } finally {
             server.stop()
         }
