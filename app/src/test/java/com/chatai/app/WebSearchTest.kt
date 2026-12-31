@@ -123,6 +123,77 @@ class WebSearchTest {
     }
 
     @Test
+    fun parseBaiduDesktopExtractsTitleUrlAndSnippet() {
+        val html = """
+            <div class="result c-container xpath-log new-pmd"
+                 mu="http://product.pconline.com.cn/mobile/apple/2787792_detail.html">
+              <div class="title-box"><h3 class="cosc-title"><a href="http://www.baidu.com/link?url=abc"><span><em>苹果</em><em>iPhone18</em> <em>Pro</em>参数_太平洋产品报价</span></a></h3></div>
+              <div class="cos-row"><!--s-data:{"summaryData":{"generalLines":[{"data":[{"text":"<em>iPhone 18 Pro</em> 首发 A20 Pro 芯片，主摄支持可变光圈。"}]}]}}--></div>
+            </div>
+            <div class="result c-container xpath-log new-pmd" mu="https://www.apple.com.cn/shop/buy-iphone/iphone-18-pro">
+              <h3>购买 iPhone 18 Pro</h3>
+            </div>
+            <div class="result c-container xpath-log new-pmd" mu="https://www.ithome.com/0/535/123.htm">
+              <h3><em>iPhone 18 Pro</em> 系列发布：A20 Pro 芯片、可变光圈</h3>
+              <div class="cos-row"><!--s-data:{"summaryData":{"generalLines":[{"data":[{"text":"iPhone 18 Pro 系列首发 2 纳米制程工艺 A20 Pro 芯片。"}]}]}}--></div>
+            </div>
+        """.trimIndent()
+        val results = WebSearch.parseBaiduDesktop(html, 5)
+        assertEquals(3, results.size)
+        // 高亮标签不会把标题拆出多余空格
+        assertEquals("苹果iPhone18 Pro参数_太平洋产品报价", results[0].title)
+        assertEquals("http://product.pconline.com.cn/mobile/apple/2787792_detail.html", results[0].url)
+        assertTrue(results[0].snippet.contains("A20 Pro 芯片"))
+        assertFalse(results[0].snippet.contains("<em>"))
+        // 购买页由 isUsefulResult 过滤，解析阶段保留原始链接
+        assertFalse(WebSearch.isUsefulResult(results[1].url))
+        assertEquals("https://www.ithome.com/0/535/123.htm", results[2].url)
+        assertTrue(results[2].snippet.contains("A20 Pro 芯片"))
+    }
+
+    @Test
+    fun parseSoNewsExtractsResults() {
+        val html = """
+            <ul class="result" id="news">
+              <li class="full-txt res-list pure-txt" data-from="news" data-url="https://www.163.com/dy/article/LA2EC10O0544KU02.html">
+                <a href="https://www.163.com/dy/article/LA2EC10O0544KU02.html" title="2026年iPhone 18 Pro系列怎么选？全系价格与配置深度解析">
+                  <h3 class="g-title"><div class="g-txt-inner">2026年<em>iPhone</em> 18 Pro 系列怎么选</div></h3>
+                  <p class="summary g-ellipsis3">今年苹果带来的 <em>iPhone 18</em> 系列配置升级幅度很大。</p>
+                </a>
+              </li>
+              <li class="full-txt res-list pure-txt" data-url="https://news.example.com/other">
+                <a href="https://news.example.com/other"><h3>小米 17 Pro Max 评测</h3></a>
+              </li>
+            </ul>
+        """.trimIndent()
+        val results = WebSearch.parseSoNews(html, 5)
+        assertEquals(2, results.size)
+        assertEquals("2026年iPhone 18 Pro系列怎么选？全系价格与配置深度解析", results[0].title)
+        assertEquals("https://www.163.com/dy/article/LA2EC10O0544KU02.html", results[0].url)
+        assertTrue(results[0].snippet.contains("配置升级幅度很大"))
+        assertFalse(results[0].snippet.contains("<em>"))
+        // 没有 title 属性时使用 h3 文本
+        assertEquals("小米 17 Pro Max 评测", results[1].title)
+        assertEquals("https://news.example.com/other", results[1].url)
+    }
+
+    @Test
+    fun brandProductHubPagesAreFilteredOut() {
+        // 苹果、小米等官网的 iPhone/手机产品频道页只是入口，不能当作正文资料
+        val hubs = listOf(
+            "https://www.apple.com.cn/iphone/",
+            "https://www.apple.com/iphone/",
+            "https://www.apple.com.cn/zh-cn/iphone/",
+            "https://www.mi.com/xiaomi-17-pro/"
+        )
+        hubs.forEach { assertFalse("产品频道页应被过滤：$it", WebSearch.isUsefulResult(it)) }
+        // 品牌官网的新闻稿与媒体文章应保留
+        assertTrue(WebSearch.isUsefulResult("https://www.apple.com.cn/newsroom/2026/09/apple-debuts-iphone-18-pro-and-iphone-18-pro-max/"))
+        assertTrue(WebSearch.isUsefulResult("https://www.ithome.com/0/535/123.htm"))
+        assertTrue(WebSearch.isUsefulResult("https://www.163.com/dy/article/LA2EC10O0544KU02.html"))
+    }
+
+    @Test
     fun parseBingRssExtractsStructuredResults() {
         val xml = """
             <rss><channel>

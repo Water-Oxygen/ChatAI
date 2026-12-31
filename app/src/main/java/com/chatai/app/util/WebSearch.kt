@@ -69,10 +69,12 @@ object WebSearch {
             val bingDeferred = async { runSource("必应") { searchBing(q, rawLimit) } }
             val baiduDeferred = async { runSource("百度") { searchBaidu(q, rawLimit) } }
             val sogouDeferred = async { runSource("搜狗") { searchSogou(q, rawLimit) } }
+            val soNewsDeferred = async { runSource("360资讯") { searchSoNews(q, rawLimit) } }
             val bing = bingDeferred.await()
             val baidu = baiduDeferred.await()
             val sogou = sogouDeferred.await()
-            val outcomes = listOf(bing, baidu, sogou)
+            val soNews = soNewsDeferred.await()
+            val outcomes = listOf(bing, baidu, sogou, soNews)
             onDiagnostic?.invoke(
                 outcomes.joinToString("；") { o ->
                     if (o.error != null) {
@@ -88,12 +90,12 @@ object WebSearch {
             }
             val chinese = q.any { it.code in 0x4E00..0x9FFF }
             val ordered = if (chinese) {
-                listOf(sogou.results, baidu.results, bing.results)
+                listOf(baidu.results, soNews.results, sogou.results, bing.results)
             } else {
-                listOf(bing.results, sogou.results, baidu.results)
+                listOf(bing.results, soNews.results, baidu.results, sogou.results)
             }
             // 先把各来源的结果交替合并成候选池，再统一按与查询词的相关度排序，取最相关的 limit 条
-            val pool = mergeSources(ordered, limit * 3)
+            val pool = mergeSources(ordered, limit * 4)
             pool.sortedByDescending { relevanceScore(q, it) }.take(limit)
         }
     }
@@ -136,19 +138,28 @@ object WebSearch {
         throw lastError ?: IllegalStateException(tr("search.error.failed"))
     }
 
-    /** 百度搜索：结果更贴近中文资讯与讨论，是最主要的中文来源；偶发返回空页时换移动站点重试一次 */
+    /** 百度搜索：桌面版页面结构完整、结果更贴近资讯与讨论；被反爬拦截时退回移动页面 */
     private fun searchBaidu(q: String, limit: Int): List<Result> {
         val enc = URLEncoder.encode(q, "UTF-8")
-        val urls = listOf(
-            "https://www.baidu.com/s?wd=$enc&rn=20&ie=utf-8",
-            "https://m.baidu.com/s?wd=$enc&rn=20&ie=utf-8"
+        val desktopUrl = "https://www.baidu.com/s?wd=$enc&rn=20&ie=utf-8"
+        val mobileUrl = "https://m.baidu.com/s?wd=$enc&rn=20&ie=utf-8"
+        val attempts = listOf(
+            Triple(desktopUrl, UA_DESKTOP, true),
+            Triple(desktopUrl, UA, false),
+            Triple(mobileUrl, UA, false)
         )
         var lastError: Throwable? = null
-        for (url in urls) {
+        for ((url, ua, desktop) in attempts) {
             try {
-                val page = httpGet(url, connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 3_000_000)
-                val parsed = parseBaidu(page.text, limit)
-                if (parsed.isNotEmpty()) return parsed
+                val page = httpGet(url, connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 3_500_000, ua = ua)
+                if (isBaiduCaptcha(page.text)) {
+                    lastError = IllegalStateException("百度安全验证")
+                    continue
+                }
+                val merged = LinkedHashMap<String, Result>()
+                if (desktop) parseBaiduDesktop(page.text, limit).forEach { merged[it.url] = it }
+                parseBaidu(page.text, limit).forEach { merged.putIfAbsent(it.url, it) }
+                if (merged.isNotEmpty()) return merged.values.take(limit)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -157,6 +168,14 @@ object WebSearch {
         }
         if (lastError != null) throw lastError
         return emptyList()
+    }
+
+    /** 百度安全验证 / 验证码拦截页，说明本次请求没拿到搜索结果 */
+    private fun isBaiduCaptcha(html: String): Boolean {
+        val title = Regex("<title[^>]*>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1).orEmpty()
+        return title.contains("安全验证") || title.contains("验证码") ||
+            html.contains("wappass.baidu.com") || html.contains("百度安全验证")
     }
 
     /** 搜狗搜索：对中文长尾词效果较好，作为第三来源；触发验证码时直接返回空结果 */
@@ -169,6 +188,37 @@ object WebSearch {
             return emptyList()
         }
         return parseSogou(page.text, limit)
+    }
+
+    /** 360 资讯搜索：网页搜索容易触发反爬，资讯搜索页结构清晰、时效性强，作为额外来源补充中文结果 */
+    private fun searchSoNews(q: String, limit: Int): List<Result> {
+        val url = "https://news.so.com/ns?q=" + URLEncoder.encode(q, "UTF-8")
+        val page = httpGet(url, connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 1_500_000, ua = UA_DESKTOP)
+        return parseSoNews(page.text, limit)
+    }
+
+    /** 解析 360 资讯搜索结果：li.res-list 上带真实链接 data-url，标题在 a 的 title 属性，摘要在 p.summary */
+    internal fun parseSoNews(html: String, limit: Int = 5): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        val blocks = Regex("<li[^>]*class=\"[^\"]*res-list[^\"]*\"[^>]*>([\\s\\S]*?)</li>", RegexOption.IGNORE_CASE)
+            .findAll(html)
+        for (m in blocks) {
+            if (out.size >= limit) break
+            val whole = m.value
+            val head = whole.substring(0, whole.indexOf('>') + 1)
+            val url = decodeEntities(Regex("data-url=\"([^\"]+)\"").find(head)?.groupValues?.getOrNull(1).orEmpty()).trim()
+            if (!url.startsWith("http")) continue
+            val titleAttr = decodeEntities(Regex("<a[^>]*\\btitle=\"([^\"]+)\"").find(whole)?.groupValues?.getOrNull(1).orEmpty())
+            val h3 = Regex("<h3[^>]*>([\\s\\S]*?)</h3>", RegexOption.IGNORE_CASE).find(whole)
+            val title = clean(titleAttr.ifBlank { h3?.groupValues?.getOrNull(1).orEmpty() })
+            if (title.length < 4) continue
+            if (!seen.add(url.trimEnd('/'))) continue
+            val summary = Regex("<p[^>]*class=\"[^\"]*summary[^\"]*\"[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE).find(whole)
+            val snippet = clean(summary?.groupValues?.getOrNull(1).orEmpty()).take(320)
+            out.add(Result(title.take(160), url, snippet))
+        }
+        return out
     }
 
     /** 官网首页、商城、搜索列表、账户、客服中心等没有具体内容的导航页 */
@@ -188,6 +238,28 @@ object WebSearch {
     private val ACCOUNT_SUFFIX = Regex(".+-(account|accounts|login|signin)$")
     private val DOC_ID = Regex("[a-z]{1,3}\\d{3,}")
 
+    /** 产品/系列频道页常见的路径段（如 apple.com/iphone、xxx.com/smartphones），这类入口页没有具体内容 */
+    private val PRODUCT_HUB_SEGMENTS = setOf(
+        "iphone", "ipad", "mac", "macbook", "imac", "watch", "airpods", "vision", "pencil",
+        "phone", "phones", "smartphone", "smartphones", "mobile", "mobiles",
+        "laptop", "laptops", "tablet", "tablets", "computer", "computers",
+        "audio", "wearable", "wearables", "product", "products", "electronics"
+    )
+    private val BRAND_HUB_HOSTS = listOf(
+        "apple.com", "apple.com.cn", "mi.com", "xiaomi.com", "huawei.com", "honor.com",
+        "oppo.com", "vivo.com", "oneplus.com", "samsung.com", "realme.com"
+    )
+    private val LANG_PREFIX = Regex("^(zh|cn|en|jp|ja|kr|ko|de|fr|es|ru|pt|tw|hk)([-_][a-z0-9]{2,5})?$")
+
+    /** 品牌官网的产品/系列导览页（如 apple.com/iphone/、apple.com/zh-cn/iphone/），没有具体配置或评测内容 */
+    private fun isProductHub(host: String, segs: List<String>): Boolean {
+        if (segs.size == 1 && segs[0] in PRODUCT_HUB_SEGMENTS) return true
+        if (segs.size == 2 && LANG_PREFIX.matches(segs[0]) && segs[1] in PRODUCT_HUB_SEGMENTS) return true
+        val brand = BRAND_HUB_HOSTS.any { host == it || host.endsWith(".$it") }
+        if (brand && segs.size == 1) return true
+        return brand && segs.size <= 2 && segs.last() in PRODUCT_HUB_SEGMENTS
+    }
+
     /** 判断搜索结果是否是具体内容页，过滤掉品牌官网首页、商城/分类/搜索列表、账户、客服中心等导航页 */
     internal fun isUsefulResult(url: String): Boolean {
         val u = runCatching { URL(url) }.getOrNull() ?: return false
@@ -201,6 +273,7 @@ object WebSearch {
         for (s in segs) {
             if (s in NAV_SEGMENTS || ACCOUNT_SUFFIX.matches(s)) return false
         }
+        if (isProductHub(host, segs)) return false
         if (host.startsWith("account.") || host.startsWith("passport.") || host.startsWith("login.") ||
             host.startsWith("store.") || host.startsWith("hr.") || host.startsWith("jobs.") ||
             host.startsWith("job.") || host.startsWith("careers.") || host.startsWith("campus.") ||
@@ -303,7 +376,8 @@ object WebSearch {
                 if (snippet.contains(t)) score += maxOf(1, w / 2)
             }
             for (n in g.numeric) {
-                if (compactTitle.contains(n)) score += 1
+                // 机型/代际数字（如 17、18）是区分结果的关键，权重高于普通切片
+                if (compactTitle.contains(n)) score += 3
                 if (compactSnippet.contains(n)) score += 1
             }
         }
@@ -570,6 +644,46 @@ object WebSearch {
         return out
     }
 
+    /** 解析百度桌面版结果页：每条结果容器为 div.result.c-container，div 上的 mu 属性是真实链接，标题在 h3，摘要在内嵌 JSON 的 text 字段 */
+    internal fun parseBaiduDesktop(html: String, limit: Int = 5): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        val marks = Regex("<div[^>]*class=\"result c-container[^\"]*\"[^>]*>").findAll(html).toList()
+        for ((i, m) in marks.withIndex()) {
+            if (out.size >= limit) break
+            val start = m.range.first
+            val nextStart = if (i + 1 < marks.size) marks[i + 1].range.first else html.length
+            val block = html.substring(start, minOf(nextStart, start + 60_000))
+            val headEnd = block.indexOf('>')
+            if (headEnd < 0) continue
+            val head = block.substring(0, headEnd + 1)
+            val rawMu = Regex("(?:^|\\s)mu=\"([^\"]+)\"").find(head)?.groupValues?.getOrNull(1) ?: continue
+            val url = decodeEntities(rawMu).trim()
+            if (!url.startsWith("http")) continue
+            if (url.contains("baidu.com/link") || url.contains("shopping.baidu.com") ||
+                url.contains("recommend_list.baidu.com") || url.contains("m.baidu.com/sf/")
+            ) continue
+            if (!seen.add(url.trimEnd('/'))) continue
+            val h3 = Regex("<h3[^>]*>([\\s\\S]*?)</h3>").find(block) ?: continue
+            val title = clean(h3.groupValues[1])
+            if (title.length < 4) continue
+            val texts = mutableListOf<String>()
+            for (tm in Regex("\"text\":\"((?:\\\\.|[^\"\\\\])*)\"").findAll(block)) {
+                val t = clean(unescapeJsonString(tm.groupValues[1]))
+                if (t.length > 8 && t != "与搜索词无关" && texts.none { it == t }) texts.add(t)
+                if (texts.size >= 2) break
+            }
+            val snippet = if (texts.isNotEmpty()) {
+                texts.joinToString(" ").take(320)
+            } else {
+                val abs = Regex("<div[^>]*class=\"[^\"]*c-abstract[^\"]*\"[^>]*>([\\s\\S]*?)</div>").find(block)
+                clean(abs?.groupValues?.getOrNull(1).orEmpty()).take(320)
+            }
+            out.add(Result(title.take(160), url, snippet))
+        }
+        return out
+    }
+
     private fun unescapeJsonString(raw: String): String {
         if (!raw.contains('\\')) return raw
         val sb = StringBuilder(raw.length)
@@ -609,6 +723,8 @@ object WebSearch {
     private fun clean(raw: String): String {
         var s = raw.replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
             .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
+            // 搜索高亮标签直接去掉，避免标题里的词被拆出空格（如「苹果 iPhone18 Pro参数配置」）
+            .replace(Regex("</?em[^>]*>"), "")
             .replace(Regex("<[^>]+>"), " ")
         s = decodeEntities(s)
         return s.replace(Regex("\\s+"), " ").trim()
