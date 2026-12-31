@@ -180,7 +180,7 @@ fun HomeScreen(
     val summaryCount = activeConv?.summaryCount ?: 0
     val showSummary = summary.isNotBlank()
     val headerOffset = if (showSummary) 1 else 0
-    val showSearchingBanner = state.searching && state.settings.showSearchInfo
+    val showSearchingBanner = state.searching && !state.streaming && state.settings.showSearchInfo
 
     // 是否自动跟随流式输出的底部：用户手动滑动时立即暂停，
     // 只有重新滑回底部才恢复，避免生成过程中把用户“拽回去”
@@ -290,8 +290,8 @@ fun HomeScreen(
                         )
                     }
                     if (showSearchingBanner) {
-                        item(key = "search_status") {
-                            SearchStatusBanner(state = state, modifier = Modifier.animateItem())
+                        item {
+                            SearchStatusBanner(state = state)
                         }
                     }
                 }
@@ -821,26 +821,26 @@ private fun EmptyState(
 @Composable
 private fun SearchStatusBanner(state: AppState, modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.primaryContainer,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             GenerationAnimation(
                 styleId = state.settings.generationAnim,
                 speed = state.settings.generationAnimSpeed,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                size = 18.dp
+                size = 16.dp
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = when {
-                    state.openingPages -> "正在打开网页查看详细内容…"
-                    state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
-                    else -> "正在搜索「${state.searchingQuery}」…"
+                    state.openingPages -> "正在查看网页…"
+                    state.searchingQuery.isBlank() -> "正在判断是否联网…"
+                    else -> "搜索「${state.searchingQuery.take(16)}」…"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,

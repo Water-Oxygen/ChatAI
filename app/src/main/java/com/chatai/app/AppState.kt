@@ -742,7 +742,7 @@ class AppState(context: Context) {
                     logDiag("搜索", "AI 判断无需联网搜索，直接回答（耗时 ${System.currentTimeMillis() - startedAt}ms）")
                     return@launch
                 }
-                searchingQuery = plan.queries.joinToString(" · ").take(60)
+                searchingQuery = plan.queries.firstOrNull().orEmpty().take(24)
                 logDiag("搜索", "关键词=${plan.queries.joinToString(" | ")} 打开网页=${plan.openPages}")
 
                 // 2. 并行用生成的搜索词搜索（必应 + 百度），合并去重
