@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,10 +73,10 @@ fun ModelsPage(
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        SubpageTopBar(title = "模型管理", onBack = onBack) {
+        SubpageTopBar(title = tr("model.title"), onBack = onBack) {
             AppIconButton(
                 icon = AppIcons.Add,
-                contentDescription = "添加模型",
+                contentDescription = tr("overlay.add_model"),
                 onClick = onAdd
             )
         }
@@ -106,7 +107,7 @@ fun ModelsPage(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "模型完全由你定义，不预置任何模型。填入 Base URL、API Key 后获取模型列表，即可直接切换该接口下的任意模型。",
+                        tr("model.intro"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -135,10 +136,10 @@ fun ModelsPage(
                         )
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("还没有添加模型", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(tr("model.empty"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "添加你的第一个模型，开始对话。",
+                        tr("model.empty_hint"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -147,7 +148,7 @@ fun ModelsPage(
                     Button(onClick = onAdd, shape = RoundedCornerShape(50)) {
                         Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("添加模型")
+                        Text(tr("overlay.add_model"))
                     }
                 }
             } else {
@@ -158,7 +159,7 @@ fun ModelsPage(
                         active = active,
                         onSetCurrent = {
                             state.setCurrentModel(model.id)
-                            state.toast("已切换到 ${model.name.ifBlank { model.modelId }}")
+                            state.toast(tr("toast.switched_to", model.name.ifBlank { model.modelId }))
                         },
                         onEdit = { onEdit(model) },
                         onDelete = { deleteTarget = model }
@@ -167,7 +168,7 @@ fun ModelsPage(
             }
 
             Text(
-                "支持任何兼容 OpenAI /chat/completions 协议的服务，包括云端接口与本地部署的模型。\n模型配置与 API Key 仅保存在本机。",
+                tr("model.protocol_hint"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp)
@@ -177,14 +178,14 @@ fun ModelsPage(
 
     deleteTarget?.let { model ->
         ConfirmDialog(
-            title = "删除这个模型？",
-            text = "「${model.name.ifBlank { model.modelId }}」的地址、密钥与设置将被永久删除。历史对话不受影响。",
-            confirmText = "删除",
+            title = tr("chat.delete_model_title"),
+            text = tr("chat.delete_model_msg", model.name.ifBlank { model.modelId }),
+            confirmText = tr("common.delete"),
             destructive = true,
             onConfirm = {
                 state.deleteModel(model.id)
                 deleteTarget = null
-                state.toast("模型已删除")
+                state.toast(tr("chat.model_deleted"))
             },
             onDismiss = { deleteTarget = null }
         )
@@ -235,7 +236,7 @@ private fun ModelCard(
                                 color = MaterialTheme.colorScheme.primary
                             ) {
                                 Text(
-                                    text = "使用中",
+                                    text = tr("model.in_use"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -252,7 +253,7 @@ private fun ModelCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "模型 ID：${model.modelId}",
+                        text = tr("model.model_id", model.modelId),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -269,11 +270,11 @@ private fun ModelCard(
                     TextButton(onClick = onSetCurrent) {
                         Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("设为当前")
+                        Text(tr("model.set_current"))
                     }
                 } else {
                     Text(
-                        "当前对话使用此模型",
+                        tr("model.current_desc"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                         modifier = Modifier.padding(start = 8.dp)
@@ -282,7 +283,7 @@ private fun ModelCard(
                 Spacer(Modifier.weight(1f))
                 AppIconButton(
                     icon = AppIcons.Edit,
-                    contentDescription = "编辑模型",
+                    contentDescription = tr("model.edit"),
                     onClick = onEdit,
                     size = 38.dp,
                     iconSize = 18.dp,
@@ -290,7 +291,7 @@ private fun ModelCard(
                 )
                 AppIconButton(
                     icon = AppIcons.Delete,
-                    contentDescription = "删除模型",
+                    contentDescription = tr("model.cd_delete"),
                     onClick = onDelete,
                     size = 38.dp,
                     iconSize = 18.dp,
@@ -354,21 +355,21 @@ fun ModelEditPage(
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        SubpageTopBar(title = if (isNew) "添加模型" else "编辑模型", onBack = onBack) {
+        SubpageTopBar(title = if (isNew) tr("overlay.add_model") else tr("model.edit"), onBack = onBack) {
             TextButton(
                 onClick = {
                     val draft = buildDraft()
                     if (draft == null) {
-                        state.toast("请填写 Base URL 与模型 ID")
+                        state.toast(tr("toast.fill_base_model"))
                     } else {
                         state.saveModel(draft)
-                        state.toast(if (isNew) "模型已添加" else "模型已保存")
+                        state.toast(if (isNew) tr("toast.model_added") else tr("toast.model_saved"))
                         onSaved()
                     }
                 },
                 enabled = baseUrl.isNotBlank() && modelId.isNotBlank()
             ) {
-                Text("保存", fontWeight = FontWeight.SemiBold)
+                Text(tr("common.save"), fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -391,15 +392,15 @@ fun ModelEditPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        "接口信息",
+                        tr("model.section_connection"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary
                     )
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("名称（备注）") },
-                        placeholder = { Text("例如：我的 DeepSeek") },
+                        label = { Text(tr("model.name_label")) },
+                        placeholder = { Text(tr("model.name_placeholder")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -415,7 +416,7 @@ fun ModelEditPage(
                         placeholder = { Text("https://api.example.com/v1") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        supportingText = { Text("需兼容 OpenAI 接口格式，通常以 /v1 结尾") },
+                        supportingText = { Text(tr("model.url_support")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -428,24 +429,24 @@ fun ModelEditPage(
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showKey = !showKey }) {
-                                Text(if (showKey) "隐藏" else "显示", style = MaterialTheme.typography.labelSmall)
+                                Text(if (showKey) tr("model.hide") else tr("model.show"), style = MaterialTheme.typography.labelSmall)
                             }
                         },
-                        supportingText = { Text("仅保存在本机；本地模型（如 Ollama）可留空") },
+                        supportingText = { Text(tr("model.key_support")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = modelId,
                         onValueChange = { modelId = it },
-                        label = { Text("模型 ID") },
-                        placeholder = { Text("例如：deepseek-chat") },
+                        label = { Text(tr("model.modelid_label")) },
+                        placeholder = { Text(tr("model.modelid_placeholder")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         supportingText = {
                             if (fetchedModels.isNotEmpty()) {
-                                Text("已缓存该地址的 ${fetchedModels.size} 个模型，可直接点选切换")
+                                Text(tr("model.fetched_models", fetchedModels.size))
                             } else {
-                                Text("留空时可以先点下方「获取模型列表」再选择")
+                                Text(tr("model.blank_hint"))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -459,7 +460,7 @@ fun ModelEditPage(
                         OutlinedButton(
                             onClick = {
                                 val draft = buildDraft(requireModel = false) ?: run {
-                                    state.toast("请先填写 Base URL")
+                                    state.toast(tr("toast.fill_base"))
                                     return@OutlinedButton
                                 }
                                 fetching = true
@@ -468,10 +469,10 @@ fun ModelEditPage(
                                     state.fetchModelIds(draft).fold(
                                         onSuccess = { list ->
                                             if (list.isNotEmpty()) fetchedModels = list
-                                            fetchMessage = if (list.isEmpty()) "接口返回了空列表" else "获取到 ${list.size} 个模型，点击选择"
+                                            fetchMessage = if (list.isEmpty()) tr("toast.empty_model_list") else tr("toast.fetched_models", list.size)
                                         },
                                         onFailure = { e ->
-                                            fetchMessage = e.message ?: "获取失败"
+                                            fetchMessage = e.message ?: tr("toast.fetch_failed")
                                         }
                                     )
                                     fetching = false
@@ -483,11 +484,11 @@ fun ModelEditPage(
                             if (fetching) {
                                 ExpressiveLoading(dotSize = 6.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("获取中…")
+                                Text(tr("model.fetching"))
                             } else {
                                 Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("获取模型列表")
+                                Text(tr("model.fetch_list"))
                             }
                         }
                         fetchMessage?.let { msg ->
@@ -562,7 +563,7 @@ fun ModelEditPage(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        "高级设置（可选）",
+                        tr("model.section_advanced"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -574,13 +575,13 @@ fun ModelEditPage(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "思考模式",
+                                tr("model.thinking"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                "开启后请求模型深度思考并展示思考过程，需接口支持 enable_thinking 参数；关闭则不发送该参数",
+                                tr("model.thinking_desc"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -600,13 +601,13 @@ fun ModelEditPage(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "联网搜索",
+                                tr("attach.search_title"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                "发送前自动用必应搜索网页，并把结果提供给模型参考；无需额外密钥",
+                                tr("model.search_desc"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -622,7 +623,7 @@ fun ModelEditPage(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "温度",
+                            tr("model.temperature"),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -634,7 +635,7 @@ fun ModelEditPage(
                         )
                     }
                     Text(
-                        "越低越严谨，越高越有创造性（0 - 2）",
+                        tr("model.temperature_desc"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -649,8 +650,8 @@ fun ModelEditPage(
                     OutlinedTextField(
                         value = maxTokens,
                         onValueChange = { v -> maxTokens = v.filter { it.isDigit() }.take(6) },
-                        label = { Text("最大输出 Token") },
-                        placeholder = { Text("留空使用接口默认值") },
+                        label = { Text(tr("model.max_tokens")) },
+                        placeholder = { Text(tr("model.max_tokens_placeholder")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -660,24 +661,24 @@ fun ModelEditPage(
                     OutlinedTextField(
                         value = contextWindow,
                         onValueChange = { v -> contextWindow = v.filter { it.isDigit() }.take(7) },
-                        label = { Text("上下文长度（Token，可选）") },
-                        placeholder = { Text("留空默认 32768") },
+                        label = { Text(tr("model.context_window")) },
+                        placeholder = { Text(tr("model.context_placeholder")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { Text("用于判断长对话何时自动压缩较早消息；不确定可留空") },
+                        supportingText = { Text(tr("model.context_support")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = systemPrompt,
                         onValueChange = { systemPrompt = it },
-                        label = { Text("系统提示词") },
-                        placeholder = { Text("例如：你是一个严谨、简洁的中文助手…") },
+                        label = { Text(tr("model.system_prompt")) },
+                        placeholder = { Text(tr("model.system_placeholder")) },
                         minLines = 3,
                         maxLines = 8,
                         shape = RoundedCornerShape(16.dp),
-                        supportingText = { Text("仅对此模型生效；记忆与当前日期会自动附加在后面") },
+                        supportingText = { Text(tr("model.system_support")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -693,7 +694,7 @@ fun ModelEditPage(
                         Button(
                             onClick = {
                                 val draft = buildDraft() ?: run {
-                                    state.toast("请先填写 Base URL 与模型 ID")
+                                    state.toast(tr("toast.fill_base_model"))
                                     return@Button
                                 }
                                 testing = true
@@ -701,8 +702,8 @@ fun ModelEditPage(
                                 scope.launch {
                                     val res = state.testConnection(draft)
                                     testResult = res.fold(
-                                        onSuccess = { ms -> true to "连接成功 · ${ms}ms" },
-                                        onFailure = { e -> false to (e.message ?: "连接失败") }
+                                        onSuccess = { ms -> true to tr("test.success", ms) },
+                                        onFailure = { e -> false to (e.message ?: tr("test.fail")) }
                                     )
                                     testing = false
                                 }
@@ -713,11 +714,11 @@ fun ModelEditPage(
                             if (testing) {
                                 ExpressiveLoading(color = MaterialTheme.colorScheme.onPrimary, dotSize = 6.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("测试中…")
+                                Text(tr("test.testing"))
                             } else {
                                 Icon(AppIcons.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("测试连接")
+                                Text(tr("test.test_connection"))
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -732,7 +733,7 @@ fun ModelEditPage(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "会真实发送一次最小请求，验证地址、密钥与模型 ID 是否可用。",
+                        tr("test.hint"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -751,7 +752,7 @@ fun ModelEditPage(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("删除此模型", color = MaterialTheme.colorScheme.error)
+                    Text(tr("model.delete_this"), color = MaterialTheme.colorScheme.error)
                 }
             }
         }

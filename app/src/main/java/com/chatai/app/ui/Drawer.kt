@@ -5,6 +5,8 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
+import com.chatai.app.util.I18n
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -117,10 +119,10 @@ fun DrawerOverlay(
     // 抽屉内直接弹出重命名 / 删除确认
     renameTarget?.let { conv ->
         InputDialog(
-            title = "重命名对话",
-            label = "对话名称",
+            title = tr("drawer.rename_title"),
+            label = tr("drawer.rename_label"),
             initial = conv.title,
-            confirmText = "保存",
+            confirmText = tr("common.save"),
             onConfirm = { newName ->
                 state.renameConversation(conv.id, newName)
                 renameTarget = null
@@ -130,9 +132,9 @@ fun DrawerOverlay(
     }
     deleteTarget?.let { conv ->
         ConfirmDialog(
-            title = "删除这个对话？",
-            text = "「${conv.title.ifBlank { "未命名对话" }}」及其中的 ${conv.messages.size} 条消息将被永久删除。",
-            confirmText = "删除",
+            title = tr("drawer.delete_title"),
+            text = tr("drawer.delete_text", conv.title.ifBlank { tr("export.untitled") }, conv.messages.size),
+            confirmText = tr("common.delete"),
             destructive = true,
             onConfirm = {
                 state.deleteConversation(conv.id)
@@ -195,7 +197,7 @@ private fun DrawerPanel(
                 ) {
                     Icon(AppIcons.NewChat, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("新对话", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(tr("drawer.new_chat"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -222,7 +224,7 @@ private fun DrawerPanel(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "临时对话",
+                            tr("drawer.temp_chat"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 1
@@ -268,7 +270,7 @@ private fun DrawerPanel(
                                 Box {
                                     if (query.isEmpty()) {
                                         Text(
-                                            "搜索对话",
+                                            tr("drawer.search_placeholder"),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                         )
@@ -281,7 +283,7 @@ private fun DrawerPanel(
                     if (query.isNotEmpty()) {
                         AppIconButton(
                             AppIcons.Close,
-                            "清空搜索",
+                            tr("drawer.clear_search"),
                             { query = "" },
                             size = 30.dp,
                             iconSize = 16.dp,
@@ -342,7 +344,7 @@ private fun DrawerPanel(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = if (query.isBlank()) "还没有历史对话" else "没有找到相关对话",
+                                text = if (query.isBlank()) tr("drawer.empty_history") else tr("drawer.no_match"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -390,14 +392,14 @@ private fun DrawerPanel(
                     Spacer(Modifier.width(9.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = model?.let { it.name.ifBlank { it.modelId } } ?: "选择模型",
+                            text = model?.let { it.name.ifBlank { it.modelId } } ?: tr("drawer.select_model"),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (model != null) "切换模型" else "尚未配置",
+                            text = if (model != null) tr("drawer.switch_model") else tr("drawer.no_model"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -405,14 +407,14 @@ private fun DrawerPanel(
                     }
                     Icon(
                         AppIcons.ChevronDown,
-                        contentDescription = "切换模型",
+                        contentDescription = tr("drawer.switch_model"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 AppIconButton(
                     icon = AppIcons.AppsGrid,
-                    contentDescription = "常用功能",
+                    contentDescription = tr("drawer.quick"),
                     onClick = onOpenQuick,
                     size = 52.dp,
                     iconSize = 22.dp,
@@ -421,7 +423,7 @@ private fun DrawerPanel(
                 )
                 AppIconButton(
                     icon = AppIcons.Settings,
-                    contentDescription = "设置",
+                    contentDescription = tr("drawer.settings"),
                     onClick = onOpenSettings,
                     size = 52.dp,
                     iconSize = 22.dp,
@@ -460,12 +462,12 @@ private fun TempActiveRow() {
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "临时对话",
+                text = tr("drawer.temp_chat"),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
-                text = "不保存 · 切换新对话后销毁",
+                text = tr("drawer.temp_desc"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
             )
@@ -513,7 +515,7 @@ private fun ConversationRow(
                 if (conv.pinned) {
                     Icon(
                         AppIcons.Bookmark,
-                        contentDescription = "已置顶",
+                        contentDescription = tr("drawer.pinned"),
                         tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -521,7 +523,7 @@ private fun ConversationRow(
                     )
                 }
                 Text(
-                    text = conv.title.ifBlank { "新对话" },
+                    text = conv.title.ifBlank { tr("drawer.new_chat") },
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                     ),
@@ -531,7 +533,7 @@ private fun ConversationRow(
                 )
             }
             Text(
-                text = "${conv.messages.size} 条消息 · ${formatTime(conv.updatedAt)}",
+                text = tr("drawer.message_count", conv.messages.size, formatTime(conv.updatedAt)),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (active) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -540,7 +542,7 @@ private fun ConversationRow(
         Box {
             AppIconButton(
                 icon = AppIcons.MoreHoriz,
-                contentDescription = "对话操作",
+                contentDescription = tr("drawer.chat_actions"),
                 onClick = { menu = true },
                 size = 34.dp,
                 iconSize = 18.dp,
@@ -548,7 +550,7 @@ private fun ConversationRow(
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
-                    text = { Text("重命名") },
+                    text = { Text(tr("drawer.rename")) },
                     leadingIcon = { Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {
                         menu = false
@@ -556,7 +558,7 @@ private fun ConversationRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text(if (conv.pinned) "取消置顶" else "置顶") },
+                    text = { Text(if (conv.pinned) tr("drawer.unpin") else tr("drawer.pin")) },
                     leadingIcon = { Icon(AppIcons.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {
                         menu = false
@@ -564,7 +566,7 @@ private fun ConversationRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                    text = { Text(tr("common.delete"), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = {
                         Icon(
                             AppIcons.Delete,
@@ -596,10 +598,10 @@ fun formatTime(ts: Long): String {
         yesterday.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
     return when {
         sameDay -> SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(ts))
-        isYesterday -> "昨天"
+        isYesterday -> tr("drawer.yesterday")
         target.get(Calendar.YEAR) == now.get(Calendar.YEAR) ->
-            SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))
-        else -> SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(ts))
+            SimpleDateFormat(tr("drawer.date_md"), localeOf()).format(Date(ts))
+        else -> SimpleDateFormat(tr("drawer.date_ymd"), localeOf()).format(Date(ts))
     }
 }
 
@@ -608,7 +610,7 @@ fun InputDialog(
     title: String,
     label: String,
     initial: String,
-    confirmText: String = "确定",
+    confirmText: String = tr("common.ok"),
     singleLine: Boolean = true,
     minLines: Int = 1,
     onConfirm: (String) -> Unit,
@@ -639,8 +641,10 @@ fun InputDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("common.cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
 }
+
+private fun localeOf(): Locale = if (I18n.language() == "zh") Locale.CHINA else Locale.ENGLISH

@@ -34,14 +34,14 @@ val AppShapes = Shapes(
 
 /** 主题色预设 */
 val ThemePresets: List<Pair<String, Long>> = listOf(
-    "靛蓝" to 0xFF5B5BD6,
-    "紫罗兰" to 0xFF8E5BD9,
-    "玫红" to 0xFFC63D6E,
-    "珊瑚" to 0xFFD95B43,
-    "琥珀" to 0xFFC77A16,
-    "松绿" to 0xFF1F8A70,
-    "湖蓝" to 0xFF0B7A9E,
-    "石墨" to 0xFF4A4E57
+    "theme.color.indigo" to 0xFF5B5BD6,
+    "theme.color.violet" to 0xFF8E5BD9,
+    "theme.color.rose" to 0xFFC63D6E,
+    "theme.color.coral" to 0xFFD95B43,
+    "theme.color.amber" to 0xFFC77A16,
+    "theme.color.pine" to 0xFF1F8A70,
+    "theme.color.lake" to 0xFF0B7A9E,
+    "theme.color.graphite" to 0xFF4A4E57
 )
 
 fun buildSeedScheme(seed: Color, dark: Boolean): ColorScheme {

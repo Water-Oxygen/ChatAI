@@ -1,5 +1,6 @@
 package com.chatai.app
 
+import com.chatai.app.util.tr
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import com.chatai.app.data.StreamHandle
 import com.chatai.app.data.normalizeBaseUrl
 import com.chatai.app.util.DiagLog
 import com.chatai.app.util.Export
+import com.chatai.app.util.I18n
 import com.chatai.app.util.Images
 import com.chatai.app.util.TextFiles
 import com.chatai.app.util.WebSearch
@@ -125,6 +127,7 @@ class AppState(context: Context) {
     private data class Target(val temp: Boolean, val convId: String?, val msgId: String)
 
     init {
+        I18n.setLanguage(settings.language)
         if (models.isNotEmpty() && models.none { it.id == currentModelId }) {
             currentModelId = models.first().id
             store.saveCurrentModelId(currentModelId)
@@ -241,7 +244,7 @@ class AppState(context: Context) {
         }
         if (existing != null) {
             setCurrentModel(existing.id)
-            toast("已切换到 ${existing.name.ifBlank { existing.modelId }}")
+            toast(tr("toast.switched_to", existing.name.ifBlank { existing.modelId }))
         } else {
             val created = base.copy(
                 id = UUID.randomUUID().toString(),
@@ -251,7 +254,7 @@ class AppState(context: Context) {
                 modelId = mid
             )
             saveModel(created)
-            toast("已添加并切换到 $mid")
+            toast(tr("toast.added_switched", mid))
         }
     }
 
@@ -260,8 +263,8 @@ class AppState(context: Context) {
         val t = content.replace(Regex("\\s+"), " ").trim()
         return when {
             t.isNotBlank() -> t.take(24)
-            hasImage -> "图片对话"
-            else -> "新对话"
+            hasImage -> tr("chat.title_image")
+            else -> tr("drawer.new_chat")
         }
     }
 
@@ -420,7 +423,7 @@ class AppState(context: Context) {
     // ---------- 图片 ----------
     fun addPendingImage(dataUrl: String) {
         if (pendingImages.size >= 4) {
-            toast("最多添加 4 张图片")
+            toast(tr("toast.max_images"))
             return
         }
         pendingImages = pendingImages + dataUrl
@@ -436,22 +439,22 @@ class AppState(context: Context) {
 
     suspend fun attachImage(uri: Uri) {
         val dataUrl = withContext(Dispatchers.IO) { Images.toDataUrl(appContext, uri) }
-        if (dataUrl == null) toast("图片读取失败") else addPendingImage(dataUrl)
+        if (dataUrl == null) toast(tr("toast.image_read_failed")) else addPendingImage(dataUrl)
     }
 
     // ---------- 文件附件 ----------
     fun addPendingFile(name: String, content: String) {
         if (pendingFiles.size >= 3) {
-            toast("最多添加 3 个文件")
+            toast(tr("toast.max_files"))
             return
         }
         val body = content.trim()
         if (body.isEmpty()) {
-            toast("文件内容为空")
+            toast(tr("toast.file_empty"))
             return
         }
-        val limited = if (body.length > 20_000) body.take(20_000) + "\n…（文件内容过长，已截断）" else body
-        pendingFiles = pendingFiles + PendingFile(name.ifBlank { "未命名文件" }, limited)
+        val limited = if (body.length > 20_000) body.take(20_000) + tr("file.truncated_suffix") else body
+        pendingFiles = pendingFiles + PendingFile(name.ifBlank { tr("file.unnamed") }, limited)
     }
 
     fun removePendingFile(index: Int) {
@@ -467,7 +470,7 @@ class AppState(context: Context) {
         val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
         val read = withContext(Dispatchers.IO) {
             runCatching {
-                var name = "未命名文件"
+                var name = tr("file.unnamed")
                 runCatching {
                     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) {
@@ -493,7 +496,7 @@ class AppState(context: Context) {
             }.getOrNull()
         }
         if (read == null) {
-            toast("文件读取失败，请重试")
+            toast(tr("toast.file_read_failed"))
             return
         }
         val (name, bytes) = read
@@ -514,7 +517,7 @@ class AppState(context: Context) {
         if (content.isEmpty() && imgs.isEmpty() && files.isEmpty()) return
         val model = currentModel
         if (model == null) {
-            toast("请先添加并选择模型")
+            toast(tr("toast.add_select_model"))
             return
         }
         val fullContent = buildString {
@@ -553,7 +556,7 @@ class AppState(context: Context) {
                     it.copy(
                         messages = it.messages + userMsg,
                         updatedAt = System.currentTimeMillis(),
-                        title = if (it.messages.isEmpty() || it.title == "新对话") titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia) else it.title
+                        title = if (it.messages.isEmpty() || (it.title == "新对话" || it.title == "New chat")) titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia) else it.title
                     )
                 }
                 convId = active.id
@@ -780,15 +783,15 @@ class AppState(context: Context) {
                 }
                 if (all.isEmpty()) {
                     if (seq == searchSeq) {
-                        if (lastError != null) toast("联网搜索失败：$lastError")
-                        else toast("联网搜索没有找到相关结果")
+                        if (lastError != null) toast(tr("toast.search_failed", lastError))
+                        else toast(tr("toast.search_no_result"))
                         // 明确告诉模型这次没有检索到结果，避免模型反过来抱怨没有搜索工具
                         ctx = WebSearch.formatNoResult(plan.queries, lastError)
                         trace = SearchTrace(
                             queries = plan.queries,
                             openedPages = 0,
                             elapsedMs = System.currentTimeMillis() - startedAt,
-                            note = if (lastError != null) "搜索失败：$lastError" else "没有搜索到相关结果"
+                            note = if (lastError != null) tr("search.note_failed", lastError) else tr("search.note_no_result")
                         )
                         logDiag("搜索", "全部关键词均无结果，失败=$lastError")
                     }
@@ -853,8 +856,8 @@ class AppState(context: Context) {
                 )
                 if (seq == searchSeq) {
                     toast(
-                        if (openedCount > 0) "已检索到 ${picked.size} 个网页，并查看了 $openedCount 个网页详情"
-                        else "已检索到 ${picked.size} 个网页"
+                        if (openedCount > 0) tr("toast.search_found_opened", picked.size, openedCount)
+                        else tr("toast.search_found", picked.size)
                     )
                 }
             } catch (e: CancellationException) {
@@ -862,7 +865,7 @@ class AppState(context: Context) {
             } catch (e: Throwable) {
                 if (seq == searchSeq) {
                     val msg = e.message ?: "请检查网络"
-                    toast("联网搜索失败：$msg")
+                    toast(tr("toast.search_failed", msg))
                     logDiag("搜索", "流程异常：$msg")
                     if (ctx.isBlank()) {
                         ctx = WebSearch.formatNoResult(emptyList(), msg)
@@ -870,7 +873,7 @@ class AppState(context: Context) {
                             trace = SearchTrace(
                                 openedPages = 0,
                                 elapsedMs = System.currentTimeMillis() - startedAt,
-                                note = "搜索失败：$msg"
+                                note = tr("search.note_failed", msg)
                             )
                         }
                     }
@@ -951,7 +954,7 @@ class AppState(context: Context) {
                     if (summary.isNotBlank() && stillExists) {
                         updateConv(convId) { it.copy(summary = summary, summaryCount = foldCount) }
                         store.saveConversations(conversations)
-                        toast("已自动压缩 $foldCount 条较早消息")
+                        toast(tr("toast.auto_compressed", foldCount))
                     }
                 }
             } catch (_: Throwable) {
@@ -1050,8 +1053,8 @@ class AppState(context: Context) {
                 durationMs = (now - m.createdAt).coerceAtLeast(0),
                 error = when {
                     error != null -> error
-                    m.content.isBlank() && m.reasoning.isBlank() -> "模型没有返回内容"
-                    m.content.isBlank() -> "模型只输出了思考过程，没有生成正文（可尝试调大「最大输出 Token」）"
+                    m.content.isBlank() && m.reasoning.isBlank() -> tr("error.no_content")
+                    m.content.isBlank() -> tr("error.reasoning_only")
                     else -> null
                 }
             )
@@ -1121,7 +1124,7 @@ class AppState(context: Context) {
         if (streaming || compressing || searching) return
         val model = currentModel
         if (model == null) {
-            toast("请先添加并选择模型")
+            toast(tr("toast.add_select_model"))
             return
         }
         val list = messages
@@ -1172,7 +1175,7 @@ class AppState(context: Context) {
             )
         }
         if (!temp) store.saveConversations(conversations)
-        toast("已切换历史版本")
+        toast(tr("toast.version_switched"))
     }
 
     /** 修改一条已发送的用户消息，截断它之后的回复并重新生成 */
@@ -1181,7 +1184,7 @@ class AppState(context: Context) {
         if (content.isEmpty()) return
         val model = currentModel
         if (model == null) {
-            toast("请先添加并选择模型")
+            toast(tr("toast.add_select_model"))
             return
         }
         if (streaming || compressing || searching) stopStreaming()
@@ -1214,8 +1217,8 @@ class AppState(context: Context) {
     /** 导出当前对话为 Markdown 或纯文本 */
     fun buildExportText(markdown: Boolean): String {
         val title = when {
-            tempMode -> "临时对话"
-            else -> activeConversation?.title?.ifBlank { "未命名对话" } ?: "未命名对话"
+            tempMode -> tr("export.temp_chat")
+            else -> activeConversation?.title?.ifBlank { tr("export.untitled") } ?: tr("export.untitled")
         }
         return Export.build(title, messages, markdown)
     }
@@ -1313,6 +1316,7 @@ class AppState(context: Context) {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         settings = transform(settings)
         store.saveSettings(settings)
+        I18n.setLanguage(settings.language)
     }
 
     // ---------- 诊断日志（开发人员选项） ----------
@@ -1325,7 +1329,7 @@ class AppState(context: Context) {
 
     fun clearDiagLog() {
         DiagLog.clear(appContext)
-        toast("日志已清空")
+        toast(tr("toast.log_cleared"))
     }
 
     fun pickBackground(uri: Uri) {
@@ -1333,9 +1337,9 @@ class AppState(context: Context) {
             val path = Images.saveBackground(appContext, uri)
             if (path != null) {
                 updateSettings { it.copy(bgMode = "custom", bgImage = path) }
-                toast("背景已更新")
+                toast(tr("toast.bg_updated"))
             } else {
-                toast("背景图片处理失败")
+                toast(tr("toast.bg_failed"))
             }
         }
     }

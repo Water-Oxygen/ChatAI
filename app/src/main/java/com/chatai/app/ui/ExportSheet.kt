@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -62,8 +63,8 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
 
     val messages = state.messages
     val title = when {
-        state.tempMode -> "临时对话"
-        else -> state.activeConversation?.title?.ifBlank { "未命名对话" } ?: "未命名对话"
+        state.tempMode -> tr("export.temp_chat")
+        else -> state.activeConversation?.title?.ifBlank { tr("export.untitled") } ?: tr("export.untitled")
     }
     val content = remember(markdown, messages, title) { state.buildExportText(markdown) }
     val fileName = remember(markdown, title) { Export.fileName(title, markdown) }
@@ -74,9 +75,9 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(content.toByteArray(Charsets.UTF_8))
                 out.flush()
-            } ?: error("无法写入文件")
+            } ?: error(tr("diag.cannot_write"))
         }.isSuccess
-        state.toast(if (ok) "已保存为 $fileName" else "保存失败，请重试")
+        state.toast(if (ok) tr("export.saved_as", fileName) else tr("diag.save_failed"))
     }
 
     val saveMd = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
@@ -93,9 +94,9 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
                 putExtra(Intent.EXTRA_SUBJECT, title)
                 putExtra(Intent.EXTRA_TEXT, content)
             }
-            context.startActivity(Intent.createChooser(intent, "分享对话"))
+            context.startActivity(Intent.createChooser(intent, tr("export.share_chat")))
         }.isSuccess
-        if (!ok) state.toast("没有可用的分享方式")
+        if (!ok) state.toast(tr("export.no_share_app"))
     }
 
     ModalBottomSheet(
@@ -111,16 +112,16 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp)
         ) {
-            Text("导出当前对话", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(tr("export.title"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "共 ${messages.size} 条消息 · 内容仅在本机生成",
+                tr("export.meta", messages.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
             )
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("Markdown" to true, "纯文本" to false).forEachIndexed { index, (label, isMd) ->
+                listOf("Markdown" to true, tr("export.plain_text") to false).forEachIndexed { index, (label, isMd) ->
                     SegmentedButton(
                         selected = markdown == isMd,
                         onClick = { markdown = isMd },
@@ -164,7 +165,7 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
                 ) {
                     Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("分享")
+                    Text(tr("common.share"))
                 }
                 OutlinedButton(
                     onClick = {
@@ -175,12 +176,12 @@ fun ExportSheet(state: AppState, onDismiss: () -> Unit) {
                 ) {
                     Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("保存文件")
+                    Text(tr("diag.save_file"))
                 }
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "保存会打开系统文件选择器，可自行选择存放位置。",
+                tr("export.save_hint"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

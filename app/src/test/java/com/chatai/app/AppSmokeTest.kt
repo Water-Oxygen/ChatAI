@@ -21,7 +21,7 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w430dp-h900dp-xhdpi")
+@Config(sdk = [34], qualifiers = "zh-rCN-w430dp-h900dp-xhdpi")
 class AppSmokeTest {
     @get:Rule
     val rule = createAndroidComposeRule<MainActivity>()
@@ -299,5 +299,31 @@ print(quick_sort([3, 6, 8, 10, 1, 2, 1]))
         capture("20_file_bubble")
         rule.onNodeWithText("会议纪要.txt").performClick()
         capture("20b_file_preview")
+    }
+
+    @Test
+    fun settingsLanguageAndProgressSwitch() {
+        seed()
+        rule.onNodeWithContentDescription("打开菜单").performClick()
+        rule.onNodeWithContentDescription("设置").performClick()
+        rule.waitForIdle()
+
+        // 默认中文界面：存在语言区块与搜索状态提示开关
+        rule.onNodeWithText("语言").performScrollTo().assertExists()
+        rule.onNodeWithText("显示搜索状态提示").performScrollTo().assertExists()
+
+        // 切换为 English 后界面立即变英文
+        rule.onNodeWithText("English").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Language").assertExists()
+        rule.onNodeWithText("Appearance").performScrollTo().assertExists()
+        rule.onNodeWithText("Show search progress banner").performScrollTo().assertExists()
+
+        // 切回简体中文
+        rule.onNodeWithText("简体中文").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("语言").performScrollTo().assertExists()
+        rule.onNodeWithText("显示搜索状态提示").performScrollTo().assertExists()
+        rule.onNodeWithText("设置").assertExists()
     }
 }

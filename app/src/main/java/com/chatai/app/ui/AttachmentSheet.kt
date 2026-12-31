@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import com.chatai.app.AppState
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
@@ -105,25 +106,25 @@ fun AttachmentSheet(
                 val container = MaterialTheme.colorScheme.secondaryContainer
                 AttachTile(
                     icon = AppIcons.Camera,
-                    label = "拍摄",
+                    label = tr("attach.camera"),
                     container = container,
                     modifier = Modifier.weight(1f)
                 ) { closeThen(onCamera) }
                 AttachTile(
                     icon = AppIcons.Photo,
-                    label = "照片",
+                    label = tr("attach.photos"),
                     container = container,
                     modifier = Modifier.weight(1f)
                 ) { closeThen(onPhotos) }
                 AttachTile(
                     icon = AppIcons.Brush,
-                    label = "草图",
+                    label = tr("attach.sketch"),
                     container = container,
                     modifier = Modifier.weight(1f)
                 ) { closeThen(onSketch) }
                 AttachTile(
                     icon = AppIcons.UploadFile,
-                    label = "上传文件",
+                    label = tr("attach.upload"),
                     container = container,
                     modifier = Modifier.weight(1f)
                 ) { closeThen(onFile) }
@@ -133,15 +134,15 @@ fun AttachmentSheet(
             val hasModel = model != null
             AttachToggleRow(
                 icon = AppIcons.Search,
-                title = "联网搜索",
+                title = tr("attach.search_title"),
                 subtitle = when {
-                    !hasModel -> "添加模型后可用"
-                    model?.searchEnabled == true -> "回复前会先判断并联网检索资料"
-                    else -> "已关闭，直接回答"
+                    !hasModel -> tr("attach.no_model")
+                    model?.searchEnabled == true -> tr("attach.search_on")
+                    else -> tr("attach.search_off")
                 },
                 checked = model?.searchEnabled == true,
                 enabled = hasModel,
-                onClickDisabled = { state.toast("请先添加模型") },
+                onClickDisabled = { state.toast(tr("toast.add_model_first")) },
                 onCheckedChange = { on ->
                     val m = state.currentModel
                     if (m != null) state.setSearchEnabled(m.id, on)
@@ -149,15 +150,15 @@ fun AttachmentSheet(
             )
             AttachToggleRow(
                 icon = AppIcons.Sparkle,
-                title = "深度思考",
+                title = tr("attach.thinking_title"),
                 subtitle = when {
-                    !hasModel -> "添加模型后可用"
-                    model?.thinkingEnabled == true -> "已开启，会展示思考过程"
-                    else -> "已关闭，不展示思考过程"
+                    !hasModel -> tr("attach.no_model")
+                    model?.thinkingEnabled == true -> tr("attach.thinking_on")
+                    else -> tr("attach.thinking_off")
                 },
                 checked = model?.thinkingEnabled == true,
                 enabled = hasModel,
-                onClickDisabled = { state.toast("请先添加模型") },
+                onClickDisabled = { state.toast(tr("toast.add_model_first")) },
                 onCheckedChange = { on ->
                     val m = state.currentModel
                     if (m != null) state.setThinkingEnabled(m.id, on)
@@ -295,13 +296,13 @@ fun SketchDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "草图",
+                        tr("sketch.title"),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "用手指在画布上绘制",
+                        tr("sketch.hint"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -368,16 +369,16 @@ fun SketchDialog(
                     TextButton(
                         onClick = { if (strokes.isNotEmpty()) strokes = strokes.dropLast(1) },
                         enabled = strokes.isNotEmpty()
-                    ) { Text("撤销") }
+                    ) { Text(tr("sketch.undo")) }
                     TextButton(
                         onClick = {
                             strokes = emptyList()
                             current = emptyList()
                         },
                         enabled = strokes.isNotEmpty() || current.isNotEmpty()
-                    ) { Text("清除") }
+                    ) { Text(tr("sketch.clear")) }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    TextButton(onClick = onDismiss) { Text(tr("common.cancel")) }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = {
@@ -413,7 +414,7 @@ fun SketchDialog(
                         },
                         enabled = strokes.isNotEmpty(),
                         shape = RoundedCornerShape(50)
-                    ) { Text("完成") }
+                    ) { Text(tr("sketch.done")) }
                 }
             }
         }

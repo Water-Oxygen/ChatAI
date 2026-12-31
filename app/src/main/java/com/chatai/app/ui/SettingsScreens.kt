@@ -6,6 +6,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -94,7 +95,7 @@ fun SettingsPage(
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "未知" }
+        }.getOrNull().orEmpty().ifBlank { tr("common.unknown") }
     }
 
     Column(
@@ -102,7 +103,7 @@ fun SettingsPage(
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        SubpageTopBar(title = "设置", onBack = onBack)
+        SubpageTopBar(title = tr("drawer.settings"), onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -114,15 +115,15 @@ fun SettingsPage(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // ---------- 主题与外观 ----------
-            SettingsSection("主题与外观") {
+            SettingsSection(tr("settings.section_appearance")) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                     Text(
-                        "主题模式",
+                        tr("settings.theme_mode"),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(10.dp))
-                    val modes = listOf("跟随系统" to "system", "浅色" to "light", "深色" to "dark")
+                    val modes = listOf(tr("settings.theme_system") to "system", tr("settings.theme_light") to "light", tr("settings.theme_dark") to "dark")
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         modes.forEachIndexed { index, (label, mode) ->
                             SegmentedButton(
@@ -143,14 +144,14 @@ fun SettingsPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "主题色",
+                            tr("settings.theme_color"),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                         if (settings.dynamicColor) {
                             Text(
-                                "已启用动态取色",
+                                tr("settings.dynamic_on"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -190,14 +191,14 @@ fun SettingsPage(
                             if (isPreset) {
                                 Icon(
                                     AppIcons.Palette,
-                                    contentDescription = "自定义主题色",
+                                    contentDescription = tr("settings.custom_color_title"),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                             } else {
                                 Icon(
                                     AppIcons.Check,
-                                    contentDescription = "自定义主题色",
+                                    contentDescription = tr("settings.custom_color_title"),
                                     tint = if (currentColor.luminance() > 0.5f) Color.Black else Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -206,7 +207,7 @@ fun SettingsPage(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "点击色块即时生效，也可以点最后一个圆形输入自定义色值。",
+                        tr("settings.color_hint"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -215,8 +216,8 @@ fun SettingsPage(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     SectionDivider()
                     SettingsSwitchRow(
-                        title = "系统动态取色",
-                        subtitle = "使用系统壁纸提取的配色（Android 12 及以上）",
+                        title = tr("settings.dynamic_title"),
+                        subtitle = tr("settings.dynamic_sub"),
                         checked = settings.dynamicColor,
                         onCheckedChange = { on ->
                             state.updateSettings { it.copy(dynamicColor = on) }
@@ -229,7 +230,7 @@ fun SettingsPage(
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "字体大小",
+                            tr("settings.font_size"),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -251,13 +252,13 @@ fun SettingsPage(
                         modifier = Modifier.padding(vertical = 2.dp)
                     )
                     Text(
-                        "预览：你好，我是 ChatAI，很高兴认识你。",
+                        tr("settings.font_preview"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                     )
                     Text(
-                        "消息正文的字号会随此设置缩放。",
+                        tr("settings.font_hint"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -267,20 +268,20 @@ fun SettingsPage(
 
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                     Text(
-                        "背景",
+                        tr("settings.background"),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         BackgroundChoice(
-                            label = "纯白默认",
+                            label = tr("settings.bg_plain"),
                             selected = settings.bgMode != "custom",
                             onClick = { state.clearBackground() },
                             modifier = Modifier.weight(1f)
                         )
                         BackgroundChoice(
-                            label = "自定义图片",
+                            label = tr("settings.bg_custom"),
                             selected = settings.bgMode == "custom",
                             onClick = {
                                 bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -304,13 +305,13 @@ fun SettingsPage(
                                     bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 shape = RoundedCornerShape(50)
-                            ) { Text("更换图片") }
-                            TextButton(onClick = { state.clearBackground() }) { Text("恢复纯白") }
+                            ) { Text(tr("settings.change_image")) }
+                            TextButton(onClick = { state.clearBackground() }) { Text(tr("settings.restore_plain")) }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "自定义背景会加一层半透明遮罩，保证消息清晰可读。",
+                        tr("settings.bg_hint"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -322,12 +323,12 @@ fun SettingsPage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "生成动画",
+                                tr("settings.gen_anim"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "模型生成文字、思考与搜索时显示的动画样式",
+                                tr("settings.gen_anim_sub"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 2.dp)
@@ -378,7 +379,7 @@ fun SettingsPage(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        option.label,
+                                        tr(option.label),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onSurface
@@ -389,14 +390,14 @@ fun SettingsPage(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        GenAnimOptions.firstOrNull { it.id == settings.generationAnim }?.desc.orEmpty(),
+                        GenAnimOptions.firstOrNull { it.id == settings.generationAnim }?.desc?.let { tr(it) }.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "动画速度",
+                            tr("settings.anim_speed"),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -420,93 +421,130 @@ fun SettingsPage(
                 }
             }
 
+            // ---------- 语言 ----------
+            SettingsSection(tr("settings.section_language")) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                    val langs = listOf(
+                        tr("settings.lang_system") to "system",
+                        tr("settings.lang_zh") to "zh",
+                        "English" to "en"
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        langs.forEachIndexed { index, (label, code) ->
+                            SegmentedButton(
+                                selected = settings.language == code,
+                                onClick = { state.updateSettings { it.copy(language = code) } },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = langs.size),
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        tr("settings.lang_note"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // ---------- 对话 ----------
-            SettingsSection("对话") {
+            SettingsSection(tr("settings.section_chat")) {
                 SettingsSwitchRow(
-                    title = "自动压缩长对话",
-                    subtitle = "上下文超过模型窗口约 60% 时，自动把较早消息摘要成一段文字，省 Token 也不丢关键信息",
+                    title = tr("settings.auto_compress"),
+                    subtitle = tr("settings.auto_compress_sub"),
                     checked = settings.autoCompress,
                     onCheckedChange = { on ->
                         state.updateSettings { it.copy(autoCompress = on) }
-                        state.toast(if (on) "已开启自动压缩" else "已关闭自动压缩")
+                        state.toast(if (on) tr("toast.auto_compress_on") else tr("toast.auto_compress_off"))
                     }
                 )
                 SectionDivider()
                 SettingsSwitchRow(
-                    title = "自动记忆",
-                    subtitle = "每轮回答后自动提取关于你的长期信息；记忆会在对话时提供给模型",
+                    title = tr("settings.auto_memory"),
+                    subtitle = tr("settings.auto_memory_sub"),
                     checked = settings.autoMemory,
                     onCheckedChange = { on ->
                         state.updateSettings { it.copy(autoMemory = on) }
-                        state.toast(if (on) "已开启自动记忆" else "已关闭自动记忆")
+                        state.toast(if (on) tr("toast.auto_memory_on") else tr("toast.auto_memory_off"))
                     }
                 )
                 SectionDivider()
                 SettingsClickRow(
                     icon = AppIcons.Bookmark,
-                    title = "记忆管理",
-                    subtitle = "${state.memories.size} 条记忆 · 可查看、添加、编辑、删除",
+                    title = tr("overlay.memory_title"),
+                    subtitle = tr("settings.memory_sub", state.memories.size),
                     onClick = onOpenMemory
                 )
             }
 
             // ---------- 数据 ----------
-            SettingsSection("数据") {
+            SettingsSection(tr("settings.section_data")) {
                 SettingsClickRow(
                     icon = AppIcons.Delete,
-                    title = "清空所有对话",
-                    subtitle = "${state.conversations.size} 个历史对话（不影响模型与记忆）",
+                    title = tr("settings.clear_chats"),
+                    subtitle = tr("settings.clear_chats_sub", state.conversations.size),
                     onClick = { confirmAction = DataAction.ClearConversations }
                 )
                 SectionDivider()
                 SettingsClickRow(
                     icon = AppIcons.Palette,
-                    title = "恢复默认外观",
-                    subtitle = "重置主题模式、主题色、字体、背景与生成动画",
+                    title = tr("settings.reset_appearance"),
+                    subtitle = tr("settings.reset_appearance_sub"),
                     onClick = { confirmAction = DataAction.ResetAppearance }
                 )
                 SectionDivider()
                 SettingsClickRow(
                     icon = AppIcons.Delete,
-                    title = "清除全部数据",
-                    subtitle = "删除所有模型、对话、记忆与设置",
+                    title = tr("settings.wipe_all"),
+                    subtitle = tr("settings.wipe_all_sub"),
                     tint = MaterialTheme.colorScheme.error,
                     onClick = { confirmAction = DataAction.WipeAll }
                 )
             }
 
             // ---------- 开发人员选项 ----------
-            SettingsSection("开发人员选项") {
+            SettingsSection(tr("settings.section_dev")) {
                 SettingsSwitchRow(
-                    title = "显示 AI 搜索了什么",
-                    subtitle = "在聊天中显示搜索过程、关键词、参考网页与是否打开网页；关闭后隐藏这些提示",
+                    title = tr("settings.show_search_info"),
+                    subtitle = tr("settings.show_search_info_sub"),
                     checked = settings.showSearchInfo,
                     onCheckedChange = { on ->
                         state.updateSettings { it.copy(showSearchInfo = on) }
-                        state.toast(if (on) "已开启搜索详情显示" else "已关闭搜索详情显示")
+                        state.toast(if (on) tr("toast.search_info_on") else tr("toast.search_info_off"))
                     }
                 )
                 SectionDivider()
                 SettingsSwitchRow(
-                    title = "记录诊断日志",
-                    subtitle = "记录联网搜索、网页抓取与接口错误，便于排查问题；日志只保存在本机，不含 API Key",
+                    title = tr("settings.show_search_progress"),
+                    subtitle = tr("settings.show_search_progress_sub"),
+                    checked = settings.showSearchProgress,
+                    onCheckedChange = { on ->
+                        state.updateSettings { it.copy(showSearchProgress = on) }
+                        state.toast(if (on) tr("toast.search_progress_on") else tr("toast.search_progress_off"))
+                    }
+                )
+                SectionDivider()
+                SettingsSwitchRow(
+                    title = tr("settings.dev_logging"),
+                    subtitle = tr("settings.dev_logging_sub"),
                     checked = settings.devLogging,
                     onCheckedChange = { on ->
                         state.updateSettings { it.copy(devLogging = on) }
-                        state.toast(if (on) "已开启诊断日志" else "已关闭诊断日志")
+                        state.toast(if (on) tr("toast.diag_on") else tr("toast.diag_off"))
                     }
                 )
                 SectionDivider()
                 SettingsClickRow(
                     icon = AppIcons.Download,
-                    title = "导出日志",
-                    subtitle = "查看、分享或保存诊断日志，排查搜索与接口问题",
+                    title = tr("settings.export_log"),
+                    subtitle = tr("settings.export_log_sub"),
                     onClick = { logSheetOpen = true }
                 )
             }
 
             // ---------- 关于 ----------
-            SettingsSection("关于") {
+            SettingsSection(tr("settings.section_about")) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -531,7 +569,7 @@ fun SettingsPage(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "版本 $versionName",
+                                tr("settings.version", versionName),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -539,7 +577,7 @@ fun SettingsPage(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "一个完全由你掌控的 AI 对话客户端。填入任意 OpenAI 兼容接口的地址、密钥与模型 ID 即可对话。\n\n所有模型配置、历史记录与记忆只保存在本机，请求仅发往你填写的接口地址。",
+                        tr("settings.about_text"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -551,37 +589,37 @@ fun SettingsPage(
     // 数据操作确认
     when (confirmAction) {
         DataAction.ClearConversations -> ConfirmDialog(
-            title = "清空所有对话？",
-            text = "将删除全部 ${state.conversations.size} 个历史对话，此操作无法撤销。",
-            confirmText = "清空",
+            title = tr("settings.clear_chats_title"),
+            text = tr("settings.clear_chats_text", state.conversations.size),
+            confirmText = tr("overlay.clear_confirm_btn"),
             destructive = true,
             onConfirm = {
                 state.clearAllConversations()
                 confirmAction = null
-                state.toast("已清空所有对话")
+                state.toast(tr("toast.chats_cleared"))
             },
             onDismiss = { confirmAction = null }
         )
         DataAction.ResetAppearance -> ConfirmDialog(
-            title = "恢复默认外观？",
-            text = "主题模式、主题色、字体大小、背景图片与生成动画都会恢复为默认值。",
-            confirmText = "恢复",
+            title = tr("settings.reset_appearance_title"),
+            text = tr("settings.reset_appearance_text"),
+            confirmText = tr("settings.reset_appearance_btn"),
             onConfirm = {
                 state.resetSettingsOnly()
                 confirmAction = null
-                state.toast("已恢复默认外观")
+                state.toast(tr("toast.appearance_reset"))
             },
             onDismiss = { confirmAction = null }
         )
         DataAction.WipeAll -> ConfirmDialog(
-            title = "清除全部数据？",
-            text = "所有模型配置（含 API Key）、历史对话、记忆和设置都会被永久删除，无法恢复。",
-            confirmText = "全部清除",
+            title = tr("settings.wipe_title"),
+            text = tr("settings.wipe_text"),
+            confirmText = tr("settings.wipe_btn"),
             destructive = true,
             onConfirm = {
                 state.resetEverything()
                 confirmAction = null
-                state.toast("已清除全部数据")
+                state.toast(tr("toast.wiped"))
                 onBack()
             },
             onDismiss = { confirmAction = null }
@@ -712,7 +750,7 @@ private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
         if (selected) {
             Icon(
                 AppIcons.Check,
-                contentDescription = "已选择",
+                contentDescription = tr("settings.selected"),
                 tint = if (color.luminance() > 0.5f) Color.Black else Color.White,
                 modifier = Modifier.size(18.dp)
             )
@@ -763,9 +801,9 @@ private fun LocalFileImage(path: String, modifier: Modifier = Modifier) {
     ) {
         val bmp = bitmap
         if (bmp != null) {
-            Image(bitmap = bmp, contentDescription = "背景预览", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Image(bitmap = bmp, contentDescription = tr("settings.bg_preview"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Text("背景预览", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("settings.bg_preview"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -781,7 +819,7 @@ private fun CustomColorDialog(initial: String, onConfirm: (String) -> Unit, onDi
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("自定义主题色", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(tr("settings.custom_color_title"), style = MaterialTheme.typography.titleLarge) },
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -795,7 +833,7 @@ private fun CustomColorDialog(initial: String, onConfirm: (String) -> Unit, onDi
                     OutlinedTextField(
                         value = value,
                         onValueChange = { value = it },
-                        label = { Text("十六进制色值") },
+                        label = { Text(tr("settings.hex_label")) },
                         placeholder = { Text("#5B5BD6") },
                         singleLine = true,
                         isError = value.isNotEmpty() && !valid,
@@ -805,7 +843,7 @@ private fun CustomColorDialog(initial: String, onConfirm: (String) -> Unit, onDi
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "输入 6 位十六进制颜色，例如 #5B5BD6、#D95B43",
+                    tr("settings.hex_hint"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -815,11 +853,11 @@ private fun CustomColorDialog(initial: String, onConfirm: (String) -> Unit, onDi
             TextButton(
                 onClick = { onConfirm("#$normalized") },
                 enabled = valid
-            ) { Text("应用", fontWeight = FontWeight.SemiBold) }
+            ) { Text(tr("settings.apply"), fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("common.cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
@@ -838,10 +876,10 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        SubpageTopBar(title = "记忆管理", onBack = onBack) {
+        SubpageTopBar(title = tr("memory.title"), onBack = onBack) {
             AppIconButton(
                 icon = AppIcons.Add,
-                contentDescription = "添加记忆",
+                contentDescription = tr("memory.add_title"),
                 onClick = { addOpen = true }
             )
         }
@@ -880,12 +918,12 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "自动记忆",
+                        tr("settings.auto_memory"),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "回答结束后自动记录你的长期信息",
+                        tr("memory.auto_sub"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -894,13 +932,13 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
                     checked = state.settings.autoMemory,
                     onCheckedChange = { on ->
                         state.updateSettings { it.copy(autoMemory = on) }
-                        state.toast(if (on) "已开启自动记忆" else "已关闭自动记忆")
+                        state.toast(if (on) tr("toast.auto_memory_on") else tr("toast.auto_memory_off"))
                     }
                 )
             }
 
             Text(
-                "记忆会在每次对话时一起提供给模型，让回答更贴合你。最多保留 150 条，可随时增删改。",
+                tr("memory.info"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp)
@@ -928,10 +966,10 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("还没有记忆", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(tr("memory.empty"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "聊天时会自动记录你的偏好与信息，\n也可以点击右上角手动添加。",
+                        tr("memory.empty_hint"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -950,7 +988,7 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
                     onClick = { clearConfirm = true },
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Text("清空全部记忆", color = MaterialTheme.colorScheme.error)
+                    Text(tr("memory.clear_all"), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -958,15 +996,15 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
 
     if (addOpen) {
         InputDialog(
-            title = "添加记忆",
-            label = "例如：我住在杭州，使用一台安卓手机",
+            title = tr("memory.add_title"),
+            label = tr("memory.add_label"),
             initial = "",
-            confirmText = "添加",
+            confirmText = tr("memory.add_btn"),
             singleLine = false,
             minLines = 3,
             onConfirm = {
                 state.addMemory(it)
-                state.toast("已添加记忆")
+                state.toast(tr("toast.memory_added"))
                 addOpen = false
             },
             onDismiss = { addOpen = false }
@@ -974,10 +1012,10 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
     }
     editTarget?.let { item ->
         InputDialog(
-            title = "编辑记忆",
-            label = "记忆内容",
+            title = tr("memory.edit_title"),
+            label = tr("memory.edit_label"),
             initial = item.content,
-            confirmText = "保存",
+            confirmText = tr("common.save"),
             singleLine = false,
             minLines = 3,
             onConfirm = {
@@ -989,9 +1027,9 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
     }
     deleteTarget?.let { item ->
         ConfirmDialog(
-            title = "删除这条记忆？",
-            text = "删除后模型将不再知道这条信息。",
-            confirmText = "删除",
+            title = tr("memory.delete_title"),
+            text = tr("memory.delete_text"),
+            confirmText = tr("common.delete"),
             destructive = true,
             onConfirm = {
                 state.deleteMemory(item.id)
@@ -1002,14 +1040,14 @@ fun MemoryPage(state: AppState, onBack: () -> Unit) {
     }
     if (clearConfirm) {
         ConfirmDialog(
-            title = "清空全部记忆？",
-            text = "共 ${state.memories.size} 条记忆将被永久删除。",
-            confirmText = "清空",
+            title = tr("memory.clear_title"),
+            text = tr("memory.clear_text", state.memories.size),
+            confirmText = tr("overlay.clear_confirm_btn"),
             destructive = true,
             onConfirm = {
                 state.clearMemories()
                 clearConfirm = false
-                state.toast("已清空记忆")
+                state.toast(tr("toast.memory_cleared"))
             },
             onDismiss = { clearConfirm = false }
         )
@@ -1038,7 +1076,7 @@ private fun MemoryCard(item: MemoryItem, onEdit: () -> Unit, onDelete: () -> Uni
                     else MaterialTheme.colorScheme.surfaceContainerHighest
                 ) {
                     Text(
-                        text = item.source,
+                        text = tr(if (item.source == "自动") "memory.source_auto" else "memory.source_manual"),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (item.source == "自动") MaterialTheme.colorScheme.onPrimaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1054,7 +1092,7 @@ private fun MemoryCard(item: MemoryItem, onEdit: () -> Unit, onDelete: () -> Uni
                 )
                 AppIconButton(
                     icon = AppIcons.Edit,
-                    contentDescription = "编辑记忆",
+                    contentDescription = tr("memory.edit_title"),
                     onClick = onEdit,
                     size = 34.dp,
                     iconSize = 16.dp,
@@ -1062,7 +1100,7 @@ private fun MemoryCard(item: MemoryItem, onEdit: () -> Unit, onDelete: () -> Uni
                 )
                 AppIconButton(
                     icon = AppIcons.Delete,
-                    contentDescription = "删除记忆",
+                    contentDescription = tr("memory.cd_delete"),
                     onClick = onDelete,
                     size = 34.dp,
                     iconSize = 16.dp,

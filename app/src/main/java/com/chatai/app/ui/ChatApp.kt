@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -227,14 +228,14 @@ fun ChatAppRoot(state: AppState) {
 
         deleteModelTarget?.let { model ->
             ConfirmDialog(
-                title = "删除这个模型？",
-                text = "「${model.name.ifBlank { model.modelId }}」的地址、密钥与设置将被永久删除。历史对话不受影响。",
-                confirmText = "删除",
+                title = tr("chat.delete_model_title"),
+                text = tr("chat.delete_model_msg", model.name.ifBlank { model.modelId }),
+                confirmText = tr("common.delete"),
                 destructive = true,
                 onConfirm = {
                     state.deleteModel(model.id)
                     deleteModelTarget = null
-                    state.toast("模型已删除")
+                    state.toast(tr("chat.model_deleted"))
                     page = if (editReturn is AppPage.Models) AppPage.Models else AppPage.Home
                 },
                 onDismiss = { deleteModelTarget = null }

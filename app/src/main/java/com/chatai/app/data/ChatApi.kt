@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.chatai.app.util.tr
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -41,12 +42,12 @@ object ChatApi {
     }
 
     private fun friendly(e: Throwable): String = when (e) {
-        is UnknownHostException -> "无法解析接口域名，请检查 Base URL 是否正确"
-        is ConnectException -> "无法连接接口服务器，请检查网络或地址"
-        is SocketTimeoutException -> "请求超时，请稍后重试"
-        is SSLException -> "HTTPS 安全连接失败：${e.message ?: "证书校验不通过"}"
-        is ApiException -> e.message ?: "接口错误"
-        else -> "请求失败：${e.message ?: e.javaClass.simpleName}"
+        is UnknownHostException -> tr("api.error.unknown_host")
+        is ConnectException -> tr("api.error.connect")
+        is SocketTimeoutException -> tr("api.error.timeout")
+        is SSLException -> tr("api.error.ssl", e.message ?: tr("api.error.cert"))
+        is ApiException -> e.message ?: tr("api.error.api")
+        else -> tr("api.error.request_failed", e.message ?: e.javaClass.simpleName)
     }
 
     private fun buildBody(profile: ModelProfile, turns: List<ChatTurn>, stream: Boolean): JSONObject {
@@ -146,7 +147,7 @@ object ChatApi {
 
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    throw ApiException("接口返回 $code：${errorText(conn, conn.responseMessage ?: "请求失败")}")
+                    throw ApiException(tr("api.error.http_code", code, errorText(conn, conn.responseMessage ?: tr("api.error.request_failed"))))
                 }
 
                 val contentType = conn.contentType.orEmpty()
@@ -178,7 +179,7 @@ object ChatApi {
                                 val msg = json.opt("error").let { e ->
                                     if (e is JSONObject) e.optString("message") else e.toString()
                                 }
-                                throw ApiException("接口错误：$msg")
+                                throw ApiException(tr("api.error.http_message", msg))
                             }
                             val choices = json.optJSONArray("choices") ?: continue
                             if (choices.length() == 0) continue
@@ -225,7 +226,7 @@ object ChatApi {
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    throw ApiException("接口返回 $code：${errorText(conn, conn.responseMessage ?: "请求失败")}")
+                    throw ApiException(tr("api.error.http_code", code, errorText(conn, conn.responseMessage ?: tr("api.error.request_failed"))))
                 }
                 val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val json = JSONObject(text)
@@ -256,7 +257,7 @@ object ChatApi {
             }
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw ApiException("接口返回 $code：${errorText(conn, "无法获取模型列表")}")
+                throw ApiException(tr("api.error.http_code", code, errorText(conn, tr("api.error.model_list"))))
             }
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(text)

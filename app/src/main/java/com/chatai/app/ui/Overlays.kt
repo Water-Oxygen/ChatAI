@@ -6,6 +6,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -66,7 +67,7 @@ import kotlinx.coroutines.launch
 
 private fun hostOf(baseUrl: String): String {
     val noScheme = baseUrl.trim().removePrefix("https://").removePrefix("http://")
-    return noScheme.substringBefore('/').ifBlank { "未填写地址" }
+    return noScheme.substringBefore('/').ifBlank { tr("overlay.no_url") }
 }
 
 @Composable
@@ -116,9 +117,9 @@ fun ModelPickerSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("切换模型", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(tr("drawer.switch_model"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        "按接口分组，点按即可切换",
+                        tr("overlay.model_switch_sub"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -126,7 +127,7 @@ fun ModelPickerSheet(
                 TextButton(onClick = { closeThen(onManageModels) }) {
                     Icon(AppIcons.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("管理模型")
+                    Text(tr("overlay.manage_models"))
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -145,10 +146,10 @@ fun ModelPickerSheet(
                         modifier = Modifier.size(42.dp)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("还没有模型", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(tr("overlay.no_models"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "模型完全由你自定义，\n填写接口地址、密钥后获取模型列表即可使用。",
+                        tr("overlay.no_models_hint"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -160,7 +161,7 @@ fun ModelPickerSheet(
                     ) {
                         Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("添加模型")
+                        Text(tr("overlay.add_model"))
                     }
                 }
             } else {
@@ -182,7 +183,7 @@ fun ModelPickerSheet(
                             onSelectProfile = { m ->
                                 if (m.id != state.currentModel?.id) {
                                     state.setCurrentModel(m.id)
-                                    state.toast("已切换到 ${m.name.ifBlank { m.modelId }}")
+                                    state.toast(tr("toast.switched_to", m.name.ifBlank { m.modelId }))
                                 }
                                 close()
                             },
@@ -197,10 +198,10 @@ fun ModelPickerSheet(
                                     scope.launch {
                                         state.fetchModelIds(profiles.first()).fold(
                                             onSuccess = { list ->
-                                                state.toast(if (list.isEmpty()) "接口返回了空列表" else "已更新 ${list.size} 个模型")
+                                                state.toast(if (list.isEmpty()) tr("toast.empty_model_list") else tr("toast.models_updated", list.size))
                                             },
                                             onFailure = { e ->
-                                                state.toast(e.message ?: "获取模型列表失败")
+                                                state.toast(e.message ?: tr("toast.fetch_models_failed"))
                                             }
                                         )
                                         refreshingKey = null
@@ -212,7 +213,7 @@ fun ModelPickerSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "获取过模型列表的接口会列出全部模型，点右上角刷新或展开标题即可查看并直接切换。",
+                    tr("overlay.models_hint"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -281,7 +282,7 @@ private fun ProviderGroup(
                 } else {
                     AppIconButton(
                         icon = AppIcons.Refresh,
-                        contentDescription = "刷新该接口的模型列表",
+                        contentDescription = tr("overlay.cd_refresh"),
                         onClick = onRefresh,
                         size = 36.dp,
                         iconSize = 17.dp,
@@ -339,7 +340,7 @@ private fun ProviderGroup(
                             ) {
                                 Icon(
                                     AppIcons.Check,
-                                    contentDescription = "当前使用",
+                                    contentDescription = tr("overlay.current_using"),
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -361,20 +362,20 @@ private fun ProviderGroup(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "此接口的其他模型（${extras.size} 个）",
+                        tr("overlay.other_models", extras.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        if (expanded) "收起" else "展开",
+                        if (expanded) tr("overlay.collapse") else tr("overlay.expand"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.width(2.dp))
                     Icon(
                         if (expanded) AppIcons.ChevronDown else AppIcons.ChevronRight,
-                        contentDescription = if (expanded) "收起其他模型" else "展开其他模型",
+                        contentDescription = if (expanded) tr("overlay.cd_collapse_others") else tr("overlay.cd_expand_others"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -386,7 +387,7 @@ private fun ProviderGroup(
                 ) {
                     Column {
                         Text(
-                            "点按即切换",
+                            tr("overlay.tap_to_switch"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
@@ -425,7 +426,7 @@ private fun ProviderGroup(
             } else if (cached.isEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "点右上角刷新获取此接口的模型列表，之后即可直接切换它的其他模型。",
+                    tr("overlay.refresh_hint"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp)
@@ -471,9 +472,9 @@ fun QuickFunctionsSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp)
         ) {
-            Text("常用功能", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(tr("drawer.quick"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "对话与模型的快捷入口",
+                tr("overlay.quick_sub"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
@@ -490,8 +491,8 @@ fun QuickFunctionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(
                         icon = AppIcons.Clock,
-                        title = "临时对话",
-                        subtitle = "聊完即销毁，不留记录",
+                        title = tr("drawer.temp_chat"),
+                        subtitle = tr("overlay.temp_sub"),
                         container = secondary,
                         modifier = Modifier.weight(1f)
                     ) {
@@ -499,13 +500,13 @@ fun QuickFunctionsSheet(
                     }
                     QuickTile(
                         icon = AppIcons.Delete,
-                        title = "清空当前对话",
-                        subtitle = "删除当前对话内容",
+                        title = tr("overlay.clear_chat"),
+                        subtitle = tr("overlay.clear_chat_sub"),
                         container = neutral,
                         modifier = Modifier.weight(1f)
                     ) {
                         if (state.messages.isEmpty()) {
-                            state.toast("当前没有对话内容")
+                            state.toast(tr("toast.no_chat_content"))
                         } else {
                             confirmClear = true
                         }
@@ -514,15 +515,15 @@ fun QuickFunctionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(
                         icon = AppIcons.Sparkle,
-                        title = "切换模型",
-                        subtitle = "快速换一个模型",
+                        title = tr("drawer.switch_model"),
+                        subtitle = tr("overlay.switch_model_sub"),
                         container = primary,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenModelPicker) }
                     QuickTile(
                         icon = AppIcons.Tune,
-                        title = "管理模型",
-                        subtitle = "添加、修改、删除模型",
+                        title = tr("overlay.manage_models"),
+                        subtitle = tr("overlay.manage_models_sub"),
                         container = accent,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenModels) }
@@ -530,15 +531,15 @@ fun QuickFunctionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(
                         icon = AppIcons.Bookmark,
-                        title = "记忆管理",
-                        subtitle = "管理 ${state.memories.size} 条记忆",
+                        title = tr("overlay.memory_title"),
+                        subtitle = tr("overlay.memory_sub", state.memories.size),
                         container = warm,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenMemory) }
                     QuickTile(
                         icon = AppIcons.Settings,
-                        title = "设置",
-                        subtitle = "主题、字体、背景与数据",
+                        title = tr("drawer.settings"),
+                        subtitle = tr("overlay.settings_sub"),
                         container = neutral,
                         modifier = Modifier.weight(1f)
                     ) { closeThen(onOpenSettings) }
@@ -554,7 +555,7 @@ fun QuickFunctionsSheet(
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable(interactionSource = exportInteraction, indication = null) {
                             if (state.messages.isEmpty()) {
-                                state.toast("当前没有可导出的对话")
+                                state.toast(tr("toast.no_export_chat"))
                             } else {
                                 closeThen(onOpenExport)
                             }
@@ -579,12 +580,12 @@ fun QuickFunctionsSheet(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "导出当前对话",
+                            tr("export.title"),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "Markdown 或纯文本 · 可分享或保存到文件",
+                            tr("overlay.export_sub"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -602,9 +603,9 @@ fun QuickFunctionsSheet(
 
     if (confirmClear) {
         ConfirmDialog(
-            title = "清空当前对话？",
-            text = if (state.tempMode) "临时对话中的全部消息将被清除。" else "当前对话及其中的消息将被删除，无法恢复。",
-            confirmText = "清空",
+            title = tr("overlay.clear_confirm_title"),
+            text = if (state.tempMode) tr("overlay.clear_confirm_temp") else tr("overlay.clear_confirm_normal"),
+            confirmText = tr("overlay.clear_confirm_btn"),
             destructive = true,
             onConfirm = {
                 state.clearCurrentConversation()

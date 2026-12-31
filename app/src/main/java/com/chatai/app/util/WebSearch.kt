@@ -116,7 +116,7 @@ object WebSearch {
             }
         }
         if (gotResponse) return emptyList()
-        throw lastError ?: IllegalStateException("搜索失败")
+        throw lastError ?: IllegalStateException(tr("search.error.failed"))
     }
 
     /** 百度搜索：结果更贴近中文资讯与讨论，用来补充必应结果 */
@@ -205,10 +205,10 @@ object WebSearch {
     }
 
     private fun describeError(e: Throwable?): String = when (e) {
-        is UnknownHostException -> "无法连接搜索服务，请检查网络"
-        is SocketTimeoutException -> "搜索超时，请稍后重试"
-        is java.net.ConnectException -> "无法连接搜索服务，请检查网络"
-        else -> e?.message ?: "搜索失败"
+        is UnknownHostException -> tr("search.error.connect")
+        is SocketTimeoutException -> tr("search.error.timeout")
+        is java.net.ConnectException -> tr("search.error.connect")
+        else -> e?.message ?: tr("search.error.failed")
     }
 
     private data class HttpPage(val text: String, val contentType: String)
@@ -238,11 +238,11 @@ object WebSearch {
                         .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
                         .flatMap { it.value.orEmpty() }
                     if (setCookies.isNotEmpty()) cookie = mergeCookies(cookie, setCookies)
-                    if (location.isBlank()) throw IllegalStateException("搜索服务返回 $code")
+                    if (location.isBlank()) throw IllegalStateException(tr("search.error.server_code", code))
                     current = URL(URL(current), location).toString()
                     continue
                 }
-                if (code !in 200..299) throw IllegalStateException("搜索服务返回 $code")
+                if (code !in 200..299) throw IllegalStateException(tr("search.error.server_code", code))
                 val bytes = conn.inputStream.use { input ->
                     val out = ByteArrayOutputStream()
                     val tmp = ByteArray(8192)
@@ -261,7 +261,7 @@ object WebSearch {
                 runCatching { conn.disconnect() }
             }
         }
-        throw IllegalStateException("重定向次数过多")
+        throw IllegalStateException(tr("search.error.too_many_redirects"))
     }
 
     private fun mergeCookies(old: String, setCookies: List<String>): String {

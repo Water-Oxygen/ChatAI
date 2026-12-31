@@ -6,6 +6,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -169,7 +170,7 @@ fun HomeScreen(
             cameraUri = uri
             cameraLauncher.launch(uri)
         }.onFailure {
-            state.toast("无法打开相机")
+            state.toast(tr("toast.camera_failed"))
         }
     }
 
@@ -180,7 +181,7 @@ fun HomeScreen(
     val summaryCount = activeConv?.summaryCount ?: 0
     val showSummary = summary.isNotBlank()
     val headerOffset = if (showSummary) 1 else 0
-    val showSearchingBanner = state.searching && !state.streaming && state.settings.showSearchInfo
+    val showSearchingBanner = state.searching && !state.streaming && state.settings.showSearchInfo && state.settings.showSearchProgress
 
     // 是否自动跟随流式输出的底部：用户手动滑动时立即暂停，
     // 只有重新滑回底部才恢复，避免生成过程中把用户“拽回去”
@@ -277,7 +278,7 @@ fun HomeScreen(
                             modifier = Modifier.animateItem(),
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
-                                state.toast("已复制")
+                                state.toast(tr("common.copied"))
                             },
                             onEdit = { editTarget = msg },
                             onRegenerate = { state.regenerate() },
@@ -317,7 +318,7 @@ fun HomeScreen(
                     ExpressiveLoading(dotSize = 5.dp, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "正在整理较早的对话，稍后继续生成…",
+                        tr("home.compressing"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -333,7 +334,7 @@ fun HomeScreen(
             onEditPersona = { personaOpen = true },
             onSend = {
                 if (state.currentModel == null) {
-                    state.toast("请先添加并选择模型")
+                    state.toast(tr("toast.add_select_model"))
                     onOpenModelPicker()
                 } else {
                     state.sendMessage(input)
@@ -364,7 +365,7 @@ fun HomeScreen(
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
-                        contentDescription = "图片预览",
+                        contentDescription = tr("home.image_preview"),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -414,7 +415,7 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "文本文件 · ${file.content.length} 字符",
+                                text = tr("home.text_file_info", file.content.length),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -442,7 +443,7 @@ fun HomeScreen(
                         Button(
                             onClick = { previewFile = null },
                             shape = RoundedCornerShape(50)
-                        ) { Text("关闭") }
+                        ) { Text(tr("common.close")) }
                     }
                 }
             }
@@ -451,10 +452,10 @@ fun HomeScreen(
 
     editTarget?.let { target ->
         InputDialog(
-            title = "编辑消息并重新发送",
-            label = "消息内容",
+            title = tr("home.edit_title"),
+            label = tr("home.edit_label"),
             initial = target.content,
-            confirmText = "重新发送",
+            confirmText = tr("home.resend"),
             singleLine = false,
             minLines = 4,
             onConfirm = { text ->
@@ -467,9 +468,9 @@ fun HomeScreen(
 
     deleteTarget?.let { target ->
         ConfirmDialog(
-            title = "删除这条消息？",
-            text = "删除后将从当前对话中移除，无法恢复。",
-            confirmText = "删除",
+            title = tr("home.delete_msg_title"),
+            text = tr("home.delete_msg_text"),
+            confirmText = tr("common.delete"),
             destructive = true,
             onConfirm = {
                 state.deleteMessage(target.id)
@@ -518,15 +519,15 @@ fun HomeScreen(
 
     if (personaOpen) {
         InputDialog(
-            title = "对话人设",
-            label = "例如：你是一只小猫，说话简短又可爱",
+            title = tr("home.persona_title"),
+            label = tr("home.persona_label"),
             initial = state.currentPersona,
-            confirmText = "保存",
+            confirmText = tr("common.save"),
             singleLine = false,
             minLines = 3,
             onConfirm = { text ->
                 state.setPersona(text)
-                state.toast("人设已保存")
+                state.toast(tr("toast.persona_saved"))
                 personaOpen = false
             },
             onDismiss = { personaOpen = false }
@@ -550,7 +551,7 @@ private fun HomeTopBar(
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AppIconButton(AppIcons.Menu, "打开菜单", onOpenDrawer)
+        AppIconButton(AppIcons.Menu, tr("home.cd_menu"), onOpenDrawer)
 
         Column(
             modifier = Modifier
@@ -576,7 +577,7 @@ private fun HomeTopBar(
                         modifier = Modifier.padding(start = 8.dp)
                     ) {
                         Text(
-                            text = "临时",
+                            text = tr("home.temp_tag"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -586,16 +587,16 @@ private fun HomeTopBar(
             }
             val subtitle = when {
                 state.searching -> when {
-                    !state.settings.showSearchInfo -> "正在回复…"
-                    state.openingPages -> "正在打开网页查看…"
-                    else -> "正在搜索网页…"
+                    !state.settings.showSearchInfo || !state.settings.showSearchProgress -> tr("home.subtitle_replying")
+                    state.openingPages -> tr("home.subtitle_opening")
+                    else -> tr("home.subtitle_searching_web")
                 }
-                state.streaming -> "正在回复…"
+                state.streaming -> tr("home.subtitle_replying")
                 state.currentModel != null -> {
                     val m = state.currentModel!!
-                    "${m.name.ifBlank { m.modelId }} · 点击切换模型"
+                    tr("home.subtitle_model", m.name.ifBlank { m.modelId })
                 }
-                else -> "尚未选择模型 · 点击添加"
+                else -> tr("home.subtitle_no_model")
             }
             AnimatedContent(
                 targetState = subtitle,
@@ -612,7 +613,7 @@ private fun HomeTopBar(
             }
         }
 
-        AppIconButton(AppIcons.MoreHoriz, "更多功能", onOpenQuick)
+        AppIconButton(AppIcons.MoreHoriz, tr("home.cd_more"), onOpenQuick)
     }
 }
 
@@ -714,13 +715,13 @@ private fun EmptyState(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "你的模型，你的对话",
+                text = tr("home.empty_title"),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "填入自己的接口即可开始，\n对话、模型配置与记忆只保存在本机。",
+                text = tr("home.empty_text"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -734,7 +735,7 @@ private fun EmptyState(
                 ) {
                     Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("添加模型", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("overlay.add_model"), style = MaterialTheme.typography.labelLarge)
                 }
             } else {
                 val m = state.currentModel!!
@@ -761,7 +762,7 @@ private fun EmptyState(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             AppIcons.ChevronDown,
-                            contentDescription = "切换模型",
+                            contentDescription = tr("drawer.switch_model"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -769,7 +770,7 @@ private fun EmptyState(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "在下方输入消息开始对话",
+                    text = tr("home.empty_input"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -795,7 +796,7 @@ private fun EmptyState(
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = if (persona.isNotBlank()) "人设：${persona.lines().firstOrNull().orEmpty().take(18)}" else "补充人设（可选）",
+                        text = if (persona.isNotBlank()) tr("home.persona_prefix", persona.lines().firstOrNull().orEmpty().take(18)) else tr("home.persona_add"),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (persona.isNotBlank()) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -806,7 +807,7 @@ private fun EmptyState(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             AppIcons.ChevronRight,
-                            contentDescription = "修改人设",
+                            contentDescription = tr("home.cd_edit_persona"),
                             tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier.size(16.dp)
                         )
@@ -838,9 +839,9 @@ private fun SearchStatusBanner(state: AppState, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(8.dp))
             Text(
                 text = when {
-                    state.openingPages -> "正在查看网页…"
-                    state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
-                    else -> "正在搜索「${state.searchingQuery.take(16)}」…"
+                    state.openingPages -> tr("home.search_opening")
+                    state.searchingQuery.isBlank() -> tr("home.search_judging")
+                    else -> tr("home.searching_query", state.searchingQuery.take(16))
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -856,11 +857,11 @@ private fun SearchStatusBanner(state: AppState, modifier: Modifier = Modifier) {
 private fun SearchTraceChip(trace: SearchTrace, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val summary = when {
-        trace.note.isNotBlank() -> "联网搜索未获取到结果"
-        trace.hits.isEmpty() -> "已联网搜索，但没有检索到网页"
+        trace.note.isNotBlank() -> tr("home.trace_failed")
+        trace.hits.isEmpty() -> tr("home.trace_empty")
         else -> buildString {
-            append("已联网搜索 · ${trace.hits.size} 个网页")
-            if (trace.openedPages > 0) append(" · 打开 ${trace.openedPages} 个网页")
+            append(tr("home.trace_summary", trace.hits.size))
+            if (trace.openedPages > 0) append(tr("home.trace_opened", trace.openedPages))
         }
     }
     Surface(
@@ -893,7 +894,7 @@ private fun SearchTraceChip(trace: SearchTrace, onClick: () -> Unit) {
                 val keywords = trace.queries.joinToString(" · ")
                 if (keywords.isNotBlank()) {
                     Text(
-                        text = "关键词：$keywords",
+                        text = tr("home.trace_keywords", keywords),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         maxLines = 1,
@@ -940,15 +941,15 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "AI 搜索了什么",
+                            tr("home.trace_title"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = buildString {
-                                append("关键词 ${trace.queries.size} 组 · 网页 ${trace.hits.size} 个")
-                                if (trace.openedPages > 0) append(" · 打开 ${trace.openedPages} 个")
-                                if (trace.elapsedMs > 0) append(" · 耗时 ${formatElapsed(trace.elapsedMs)}")
+                                append(tr("home.trace_meta_queries", trace.queries.size, trace.hits.size))
+                                if (trace.openedPages > 0) append(tr("home.trace_meta_opened", trace.openedPages))
+                                if (trace.elapsedMs > 0) append(tr("home.trace_meta_elapsed", formatElapsed(trace.elapsedMs)))
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -956,7 +957,7 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                     }
                     AppIconButton(
                         icon = AppIcons.Close,
-                        contentDescription = "关闭",
+                        contentDescription = tr("common.close"),
                         onClick = onDismiss,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 34.dp,
@@ -972,7 +973,7 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                 ) {
                     if (trace.queries.isNotEmpty()) {
                         Text(
-                            "搜索关键词",
+                            tr("home.search_keywords_label"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1021,7 +1022,7 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                     }
                     if (trace.hits.isNotEmpty()) {
                         Text(
-                            "参考网页",
+                            tr("home.trace_pages_label"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1041,7 +1042,7 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                                                 modifier = Modifier.width(20.dp)
                                             )
                                             Text(
-                                                hit.title.ifBlank { "未命名网页" },
+                                                hit.title.ifBlank { tr("home.untitled_page") },
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f)
@@ -1053,7 +1054,7 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                                                     color = MaterialTheme.colorScheme.primaryContainer
                                                 ) {
                                                     Text(
-                                                        "已读正文",
+                                                        tr("home.read_full"),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1154,7 +1155,7 @@ private fun MessageItem(
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp,
-                                    contentDescription = "已发送的图片",
+                                    contentDescription = tr("home.sent_image"),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1291,7 +1292,7 @@ private fun MessageItem(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (msg.reasoning.isNotBlank()) "思考中" else "正在生成",
+                        text = if (msg.reasoning.isNotBlank()) tr("home.thinking") else tr("home.generating"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1380,7 +1381,7 @@ private fun AttachedFileCard(name: String, chars: Int, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "文本文件 · $chars 字符",
+                    text = tr("home.text_file_info", chars),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1410,7 +1411,7 @@ private fun MessageActions(
     ) {
         AppIconButton(
             icon = AppIcons.Copy,
-            contentDescription = "复制",
+            contentDescription = tr("common.copy"),
             onClick = onCopy,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 34.dp,
@@ -1419,7 +1420,7 @@ private fun MessageActions(
         if (showEdit) {
             AppIconButton(
                 icon = AppIcons.Edit,
-                contentDescription = "编辑并重新发送",
+                contentDescription = tr("home.cd_edit_resend"),
                 onClick = onEdit,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 34.dp,
@@ -1429,7 +1430,7 @@ private fun MessageActions(
         if (showRegenerate) {
             AppIconButton(
                 icon = AppIcons.Refresh,
-                contentDescription = "重新生成",
+                contentDescription = tr("home.cd_regen"),
                 onClick = onRegenerate,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 34.dp,
@@ -1439,7 +1440,7 @@ private fun MessageActions(
         if (showVersions) {
             AppIconButton(
                 icon = AppIcons.Clock,
-                contentDescription = "查看历史版本",
+                contentDescription = tr("home.cd_versions"),
                 onClick = onVersions,
                 tint = MaterialTheme.colorScheme.primary,
                 size = 34.dp,
@@ -1448,7 +1449,7 @@ private fun MessageActions(
         }
         AppIconButton(
             icon = AppIcons.Delete,
-            contentDescription = "删除",
+            contentDescription = tr("common.delete"),
             onClick = onDelete,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 34.dp,
@@ -1488,19 +1489,19 @@ private fun VersionDialog(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "历史版本",
+                            tr("home.versions_title"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "共 ${message.history.size + 1} 个版本 · 点击切换",
+                            tr("home.versions_meta", message.history.size + 1),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     AppIconButton(
                         icon = AppIcons.Close,
-                        contentDescription = "关闭",
+                        contentDescription = tr("common.close"),
                         onClick = onDismiss,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 34.dp,
@@ -1516,7 +1517,7 @@ private fun VersionDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VersionRow(
-                        label = "当前版本",
+                        label = tr("home.current_version"),
                         time = formatVersionTime(message.createdAt),
                         model = message.modelName,
                         content = message.content,
@@ -1527,7 +1528,7 @@ private fun VersionDialog(
                     )
                     message.history.sortedByDescending { it.createdAt }.forEach { version ->
                         VersionRow(
-                            label = "历史版本",
+                            label = tr("home.old_version"),
                             time = formatVersionTime(version.createdAt),
                             model = version.modelName,
                             content = version.content,
@@ -1581,13 +1582,13 @@ private fun VersionRow(
                 if (current) {
                     Icon(
                         AppIcons.Check,
-                        contentDescription = "当前显示",
+                        contentDescription = tr("home.cd_current_shown"),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(16.dp)
                     )
                 } else {
                     Text(
-                        "切换",
+                        tr("home.switch"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -1607,7 +1608,7 @@ private fun VersionRow(
             val preview = content.trim()
                 .ifBlank { reasoning.trim() }
                 .ifBlank { error.orEmpty() }
-                .ifBlank { "（无内容）" }
+                .ifBlank { tr("home.no_content") }
             Text(
                 preview,
                 style = MaterialTheme.typography.bodySmall,
@@ -1651,14 +1652,14 @@ private fun SummaryCard(summary: String, count: Int) {
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "较早对话摘要 · 已压缩 $count 条消息",
+                    text = tr("home.summary_title", count),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
                     AppIcons.ChevronDown,
-                    contentDescription = if (expanded) "收起摘要" else "展开摘要",
+                    contentDescription = if (expanded) tr("home.cd_collapse_summary") else tr("home.cd_expand_summary"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(18.dp)
@@ -1723,14 +1724,14 @@ private fun ReasoningBlock(
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    text = if (streaming) "正在深度思考…" else "已深度思考",
+                    text = if (streaming) tr("home.reasoning_streaming") else tr("home.reasoning_done"),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
                     AppIcons.ChevronDown,
-                    contentDescription = if (expanded) "收起" else "展开",
+                    contentDescription = if (expanded) tr("overlay.collapse") else tr("overlay.expand"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(18.dp)
@@ -1816,7 +1817,7 @@ private fun Composer(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "人设：$persona",
+                                text = tr("home.persona_prefix", persona),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -1832,7 +1833,7 @@ private fun Composer(
                             ) {
                                 Icon(
                                     AppIcons.Close,
-                                    contentDescription = "清除人设",
+                                    contentDescription = tr("home.cd_clear_persona"),
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -1875,7 +1876,7 @@ private fun Composer(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${f.content.length} 字",
+                                        text = tr("home.file_chars", f.content.length),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1890,7 +1891,7 @@ private fun Composer(
                                 ) {
                                     Icon(
                                         AppIcons.Close,
-                                        contentDescription = "移除文件",
+                                        contentDescription = tr("home.cd_remove_file"),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -1921,7 +1922,7 @@ private fun Composer(
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp,
-                                        contentDescription = "待发送图片",
+                                        contentDescription = tr("home.cd_pending_image"),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -1939,7 +1940,7 @@ private fun Composer(
                             ) {
                                 Icon(
                                     AppIcons.Close,
-                                    contentDescription = "移除图片",
+                                    contentDescription = tr("home.cd_remove_image"),
                                     tint = Color.White,
                                     modifier = Modifier.size(13.dp)
                                 )
@@ -1952,7 +1953,7 @@ private fun Composer(
             Row(verticalAlignment = Alignment.Bottom) {
                 AppIconButton(
                     icon = AppIcons.AttachFile,
-                    contentDescription = "添加附件或图片",
+                    contentDescription = tr("home.cd_attach"),
                     onClick = onAttachClick,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 42.dp,
@@ -1978,7 +1979,7 @@ private fun Composer(
                             Box {
                                 if (input.isEmpty()) {
                                     Text(
-                                        text = "发消息给 ChatAI",
+                                        text = tr("home.input_placeholder"),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                     )
@@ -2013,7 +2014,7 @@ private fun Composer(
                     ) { isActive ->
                         Icon(
                             imageVector = if (isActive) AppIcons.Stop else AppIcons.Send,
-                            contentDescription = if (isActive) "停止生成" else "发送",
+                            contentDescription = if (isActive) tr("home.cd_stop") else tr("home.cd_send"),
                             tint = buttonTint,
                             modifier = Modifier.size(if (isActive) 18.dp else 20.dp)
                         )
@@ -2025,10 +2026,16 @@ private fun Composer(
 }
 
 private fun formatElapsed(ms: Long): String =
-    if (ms < 1000) "${ms} 毫秒" else "%.1f 秒".format(Locale.CHINA, ms / 1000f)
+    if (ms < 1000) tr("home.elapsed_ms", ms)
+    else formatSeconds(ms / 1000f)
+
+private fun formatSeconds(seconds: Float): String {
+    val fmt = if (com.chatai.app.util.I18n.language() == "zh") "%.1f 秒" else "%.1f s"
+    return String.format(Locale.ROOT, fmt, seconds)
+}
 
 private fun formatDuration(ms: Long): String = when {
-    ms < 1000 -> "${ms} 毫秒"
-    ms < 60_000 -> String.format(java.util.Locale.CHINA, "%.1f 秒", ms / 1000f)
-    else -> "${ms / 60_000} 分 ${(ms % 60_000) / 1000} 秒"
+    ms < 1000 -> tr("home.elapsed_ms", ms)
+    ms < 60_000 -> formatSeconds(ms / 1000f)
+    else -> tr("home.elapsed_min_sec", ms / 60_000, (ms % 60_000) / 1000)
 }

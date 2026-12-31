@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,23 +53,23 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
     var logText by remember { mutableStateOf(state.readDiagLog()) }
     val lines = remember(logText) { logText.lines().filter { it.isNotBlank() } }
     val fileName = remember {
-        "ChatAI-日志-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date()) + ".txt"
+        tr("diag.file_prefix") + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date()) + ".txt"
     }
 
     fun share() {
         if (logText.isBlank()) {
-            state.toast("暂无日志可分享")
+            state.toast(tr("diag.no_log_share"))
             return
         }
         val ok = runCatching {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "ChatAI 诊断日志")
+                putExtra(Intent.EXTRA_SUBJECT, tr("diag.mail_subject"))
                 putExtra(Intent.EXTRA_TEXT, logText)
             }
-            context.startActivity(Intent.createChooser(intent, "分享日志"))
+            context.startActivity(Intent.createChooser(intent, tr("diag.share_title")))
         }.isSuccess
-        if (!ok) state.toast("没有可用的分享方式")
+        if (!ok) state.toast(tr("diag.no_share_app"))
     }
 
     val saveTxt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
@@ -77,9 +78,9 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(logText.toByteArray(Charsets.UTF_8))
                 out.flush()
-            } ?: error("无法写入文件")
+            } ?: error(tr("diag.cannot_write"))
         }.isSuccess
-        state.toast(if (ok) "已保存为 $fileName" else "保存失败，请重试")
+        state.toast(if (ok) tr("export.saved_as", fileName) else tr("diag.save_failed"))
     }
 
     ModalBottomSheet(
@@ -95,10 +96,10 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp)
         ) {
-            Text("诊断日志", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(tr("diag.title"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                if (logText.isBlank()) "还没有记录任何日志"
-                else "${lines.size} 行 · 只保存在本机，不含 API Key",
+                if (logText.isBlank()) tr("diag.empty")
+                else tr("diag.meta", lines.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
@@ -113,7 +114,7 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
                 if (logText.isBlank()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            "请先在「开发人员选项」中开启「记录诊断日志」，再发送一条会触发联网搜索或接口错误的消息，然后回到这里导出。",
+                            tr("diag.empty_hint"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -138,13 +139,13 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
                     onClick = { share() },
                     enabled = logText.isNotBlank(),
                     modifier = Modifier.weight(1f)
-                ) { Text("分享日志") }
+                ) { Text(tr("diag.share")) }
                 Spacer(Modifier.width(10.dp))
                 OutlinedButton(
                     onClick = { saveTxt.launch(fileName) },
                     enabled = logText.isNotBlank(),
                     modifier = Modifier.weight(1f)
-                ) { Text("保存为文件") }
+                ) { Text(tr("diag.save_file")) }
             }
             if (logText.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -154,7 +155,7 @@ fun DiagLogSheet(state: AppState, onDismiss: () -> Unit) {
                         logText = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("清空日志", color = MaterialTheme.colorScheme.error) }
+                ) { Text(tr("diag.clear"), color = MaterialTheme.colorScheme.error) }
             }
         }
     }

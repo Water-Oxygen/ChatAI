@@ -1,5 +1,6 @@
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -126,7 +127,7 @@ fun SubpageTopBar(
             interactionSource = interaction,
             modifier = Modifier.bouncePress(interaction).size(44.dp)
         ) {
-            Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = MaterialTheme.colorScheme.onSurface)
+            Icon(AppIcons.ArrowBack, contentDescription = tr("common.back"), tint = MaterialTheme.colorScheme.onSurface)
         }
         Text(
             text = title,
@@ -177,8 +178,8 @@ fun AppIconButton(
 fun ConfirmDialog(
     title: String,
     text: String,
-    confirmText: String = "确定",
-    dismissText: String = "取消",
+    confirmText: String = tr("common.ok"),
+    dismissText: String = tr("common.cancel"),
     destructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit

@@ -8,6 +8,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
+import com.chatai.app.util.I18n
 import com.chatai.app.ui.ChatAiTheme
 import com.chatai.app.ui.ChatAppRoot
 
@@ -15,6 +16,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        I18n.setSystemLanguage(resources.configuration.locales[0].language)
         setContent {
             val state = remember { AppState(applicationContext) }
             ChatAiTheme(state.settings) {

@@ -1,5 +1,6 @@
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -38,15 +39,15 @@ import kotlin.math.sin
 data class GenAnimOption(val id: String, val label: String, val desc: String)
 
 val GenAnimOptions = listOf(
-    GenAnimOption("dots", "跳动圆点", "三颗圆点依次弹跳"),
-    GenAnimOption("wave", "流动声波", "竖条像声波一样起伏"),
-    GenAnimOption("orbit", "环绕星点", "星点绕着中心旋转"),
-    GenAnimOption("pulse", "呼吸光环", "两层光环向外扩散"),
-    GenAnimOption("sparkle", "闪烁星芒", "星芒旋转并呼吸闪烁")
+    GenAnimOption("dots", "genanim.dots.label", "genanim.dots.desc"),
+    GenAnimOption("wave", "genanim.wave.label", "genanim.wave.desc"),
+    GenAnimOption("orbit", "genanim.orbit.label", "genanim.orbit.desc"),
+    GenAnimOption("pulse", "genanim.pulse.label", "genanim.pulse.desc"),
+    GenAnimOption("sparkle", "genanim.sparkle.label", "genanim.sparkle.desc")
 )
 
 fun genAnimLabel(id: String): String =
-    GenAnimOptions.firstOrNull { it.id == id }?.label ?: GenAnimOptions.first().label
+    tr((GenAnimOptions.firstOrNull { it.id == id } ?: GenAnimOptions.first()).label)
 
 /** 模型生成文字时的加载动画，可在设置中自定义样式与速度 */
 @Composable

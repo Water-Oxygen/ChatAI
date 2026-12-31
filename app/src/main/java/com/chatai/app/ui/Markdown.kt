@@ -1,5 +1,6 @@
 package com.chatai.app.ui
 
+import com.chatai.app.util.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -407,7 +408,7 @@ private fun CodeBlock(lang: String, code: String) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = lang.ifBlank { "代码" },
+                text = lang.ifBlank { tr("markdown.code") },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -427,7 +428,7 @@ private fun CodeBlock(lang: String, code: String) {
             ) {
                 Icon(
                     if (copied) AppIcons.Check else AppIcons.Copy,
-                    contentDescription = if (copied) "已复制" else "复制代码",
+                    contentDescription = if (copied) tr("markdown.copied") else tr("markdown.copy_code"),
                     tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )

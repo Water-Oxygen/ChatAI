@@ -262,6 +262,8 @@ class Store(context: Context) {
                 generationAnim = o.optString("generationAnim", s.generationAnim),
                 generationAnimSpeed = o.optDouble("generationAnimSpeed", 1.0).toFloat(),
                 showSearchInfo = o.optBoolean("showSearchInfo", s.showSearchInfo),
+                showSearchProgress = o.optBoolean("showSearchProgress", s.showSearchProgress),
+                language = o.optString("language", s.language),
                 devLogging = o.optBoolean("devLogging", s.devLogging)
             )
         }.getOrDefault(s)
@@ -280,6 +282,8 @@ class Store(context: Context) {
             put("generationAnim", s.generationAnim)
             put("generationAnimSpeed", s.generationAnimSpeed.toDouble())
             put("showSearchInfo", s.showSearchInfo)
+            put("showSearchProgress", s.showSearchProgress)
+            put("language", s.language)
             put("devLogging", s.devLogging)
         }.toString()).apply()
     }

@@ -99,5 +99,7 @@ data class AppSettings(
     val generationAnim: String = "dots", // 生成中动画样式
     val generationAnimSpeed: Float = 1.0f, // 生成中动画速度倍率
     val showSearchInfo: Boolean = true, // 是否在聊天中显示 AI 搜索了什么（搜索过程与详情）
+    val showSearchProgress: Boolean = true, // 搜索进行中是否显示“正在判断/正在搜索/正在查看网页”状态条
+    val language: String = "system", // 界面语言：system / zh / en
     val devLogging: Boolean = false // 开发人员选项：是否把诊断日志记录到本机文件
 )
