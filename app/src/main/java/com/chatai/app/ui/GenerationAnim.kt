@@ -46,6 +46,16 @@ val GenAnimOptions = listOf(
     GenAnimOption("sparkle", "genanim.sparkle.label", "genanim.sparkle.desc")
 )
 
+data class TextAnimOption(val id: String, val label: String)
+
+/** 文字生成动画，可多选；同一段文字可以同时叠加多种效果 */
+val TextAnimOptions = listOf(
+    TextAnimOption("fade", "textanim.fade.label"),
+    TextAnimOption("rise", "textanim.rise.label"),
+    TextAnimOption("pop", "textanim.pop.label"),
+    TextAnimOption("bounce", "textanim.bounce.label")
+)
+
 fun genAnimLabel(id: String): String =
     tr((GenAnimOptions.firstOrNull { it.id == id } ?: GenAnimOptions.first()).label)
 

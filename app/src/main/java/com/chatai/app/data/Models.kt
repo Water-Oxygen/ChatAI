@@ -98,6 +98,9 @@ data class AppSettings(
     val autoCompress: Boolean = true,
     val generationAnim: String = "dots", // 生成中动画样式
     val generationAnimSpeed: Float = 1.0f, // 生成中动画速度倍率
+    val textAnims: Set<String> = setOf("fade"), // 文字生成动画，可多选：fade / rise / pop / bounce
+    val textAnimAmplitude: Float = 1.0f, // 文字生成动画幅度倍率
+    val textAnimSpeed: Float = 1.0f, // 文字生成动画速度倍率
     val showSearchInfo: Boolean = true, // 是否在聊天中显示 AI 搜索了什么（搜索过程与详情）
     val showSearchProgress: Boolean = true, // 搜索进行中是否显示“正在判断/正在搜索/正在查看网页”状态条
     val language: String = "system", // 界面语言：system / zh / en

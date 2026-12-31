@@ -261,6 +261,11 @@ class Store(context: Context) {
                 autoCompress = o.optBoolean("autoCompress", true),
                 generationAnim = o.optString("generationAnim", s.generationAnim),
                 generationAnimSpeed = o.optDouble("generationAnimSpeed", 1.0).toFloat(),
+                textAnims = o.optJSONArray("textAnims")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.toSet()
+                } ?: s.textAnims,
+                textAnimAmplitude = o.optDouble("textAnimAmplitude", 1.0).toFloat(),
+                textAnimSpeed = o.optDouble("textAnimSpeed", 1.0).toFloat(),
                 showSearchInfo = o.optBoolean("showSearchInfo", s.showSearchInfo),
                 showSearchProgress = o.optBoolean("showSearchProgress", s.showSearchProgress),
                 language = o.optString("language", s.language),
@@ -281,6 +286,9 @@ class Store(context: Context) {
             put("autoCompress", s.autoCompress)
             put("generationAnim", s.generationAnim)
             put("generationAnimSpeed", s.generationAnimSpeed.toDouble())
+            put("textAnims", JSONArray().apply { s.textAnims.forEach { put(it) } })
+            put("textAnimAmplitude", s.textAnimAmplitude.toDouble())
+            put("textAnimSpeed", s.textAnimSpeed.toDouble())
             put("showSearchInfo", s.showSearchInfo)
             put("showSearchProgress", s.showSearchProgress)
             put("language", s.language)

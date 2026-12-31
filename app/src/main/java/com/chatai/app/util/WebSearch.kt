@@ -119,11 +119,27 @@ object WebSearch {
         throw lastError ?: IllegalStateException(tr("search.error.failed"))
     }
 
-    /** 百度搜索：结果更贴近中文资讯与讨论，用来补充必应结果 */
+    /** 百度搜索：结果更贴近中文资讯与讨论，是最主要的中文来源；偶发返回空页时换移动站点重试一次 */
     private fun searchBaidu(q: String, limit: Int): List<Result> {
-        val url = "https://www.baidu.com/s?wd=" + URLEncoder.encode(q, "UTF-8") + "&rn=20&ie=utf-8"
-        val page = httpGet(url, connectTimeout = 10_000, readTimeout = 14_000, maxBytes = 3_000_000)
-        return parseBaidu(page.text, limit)
+        val enc = URLEncoder.encode(q, "UTF-8")
+        val urls = listOf(
+            "https://www.baidu.com/s?wd=$enc&rn=20&ie=utf-8",
+            "https://m.baidu.com/s?wd=$enc&rn=20&ie=utf-8"
+        )
+        var lastError: Throwable? = null
+        for (url in urls) {
+            try {
+                val page = httpGet(url, connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 3_000_000)
+                val parsed = parseBaidu(page.text, limit)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
+        if (lastError != null) throw lastError
+        return emptyList()
     }
 
     /** 搜狗搜索：对中文长尾词效果较好，作为第三来源；触发验证码时直接返回空结果 */

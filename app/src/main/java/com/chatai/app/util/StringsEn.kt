@@ -412,5 +412,15 @@ object StringsEn {
         "search.error.server_code" to "Search service returned %1\$s",
         "search.error.too_many_redirects" to "Too many redirects",
         "settings.lang_zh" to "简体中文",
+        "textanim.fade.label" to "Fade in",
+        "textanim.rise.label" to "Rise up",
+        "textanim.pop.label" to "Pop scale",
+        "textanim.bounce.label" to "Bounce",
+        "settings.text_anim" to "Text appearance animation",
+        "settings.text_anim_sub" to "Effects applied to each new character as the model streams text; several effects can be combined",
+        "settings.text_anim_amplitude" to "Animation amplitude",
+        "settings.text_anim_speed" to "Text animation speed",
+        "settings.text_anim_hint" to "Amplitude and speed apply to all selected effects.",
+        "settings.text_anim_none" to "No effect selected; text appears instantly",
     )
 }

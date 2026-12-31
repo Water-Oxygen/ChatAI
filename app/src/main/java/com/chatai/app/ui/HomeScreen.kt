@@ -275,6 +275,9 @@ fun HomeScreen(
                             canRegenerate = state.currentModel != null,
                             animStyle = state.settings.generationAnim,
                             animSpeed = state.settings.generationAnimSpeed,
+                            textAnimModes = state.settings.textAnims,
+                            textAnimAmplitude = state.settings.textAnimAmplitude,
+                            textAnimSpeed = state.settings.textAnimSpeed,
                             modifier = Modifier.animateItem(),
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
@@ -598,19 +601,13 @@ private fun HomeTopBar(
                 }
                 else -> tr("home.subtitle_no_model")
             }
-            AnimatedContent(
-                targetState = subtitle,
-                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
-                label = "subtitle"
-            ) { text ->
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         AppIconButton(AppIcons.MoreHoriz, tr("home.cd_more"), onOpenQuick)
@@ -1106,6 +1103,9 @@ private fun MessageItem(
     modifier: Modifier = Modifier,
     animStyle: String = "dots",
     animSpeed: Float = 1f,
+    textAnimModes: Set<String> = setOf("fade"),
+    textAnimAmplitude: Float = 1f,
+    textAnimSpeed: Float = 1f,
     showSearchInfo: Boolean = true,
     onShowSearch: (SearchTrace) -> Unit = {}
 ) {
@@ -1275,7 +1275,10 @@ private fun MessageItem(
                     text = msg.content,
                     streaming = isStreaming,
                     animStyle = animStyle,
-                    animSpeed = animSpeed
+                    animSpeed = animSpeed,
+                    textAnimModes = textAnimModes,
+                    textAnimAmplitude = textAnimAmplitude,
+                    textAnimSpeed = textAnimSpeed
                 )
             } else if (isStreaming) {
                 Row(

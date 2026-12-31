@@ -419,6 +419,124 @@ fun SettingsPage(
                         modifier = Modifier.padding(vertical = 2.dp)
                     )
                 }
+
+                SectionDivider()
+
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                    Text(
+                        tr("settings.text_anim"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        tr("settings.text_anim_sub"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextAnimOptions.forEach { option ->
+                            val selected = option.id in settings.textAnims
+                            val interaction = remember(option.id) { MutableInteractionSource() }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable(interactionSource = interaction, indication = null) {
+                                        state.updateSettings { s ->
+                                            val next = if (option.id in s.textAnims) {
+                                                s.textAnims - option.id
+                                            } else {
+                                                s.textAnims + option.id
+                                            }
+                                            s.copy(textAnims = next)
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            AppIcons.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        tr(option.label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (settings.textAnims.isEmpty()) tr("settings.text_anim_none")
+                        else tr("settings.text_anim_hint"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tr("settings.text_anim_amplitude"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${String.format(java.util.Locale.CHINA, "%.1f", settings.textAnimAmplitude)}×",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.textAnimAmplitude,
+                        onValueChange = { v ->
+                            val rounded = (Math.round(v * 10f) / 10f)
+                            state.updateSettings { it.copy(textAnimAmplitude = rounded) }
+                        },
+                        valueRange = 0.2f..2.0f,
+                        steps = 17,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tr("settings.text_anim_speed"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${String.format(java.util.Locale.CHINA, "%.1f", settings.textAnimSpeed)}×",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.textAnimSpeed,
+                        onValueChange = { v ->
+                            val rounded = (Math.round(v * 10f) / 10f)
+                            state.updateSettings { it.copy(textAnimSpeed = rounded) }
+                        },
+                        valueRange = 0.4f..2.0f,
+                        steps = 15,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
             }
 
             // ---------- 语言 ----------

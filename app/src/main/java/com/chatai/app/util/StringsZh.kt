@@ -412,5 +412,15 @@ object StringsZh {
         "search.error.server_code" to "搜索服务返回 %1\$s",
         "search.error.too_many_redirects" to "重定向次数过多",
         "settings.lang_zh" to "简体中文",
+        "textanim.fade.label" to "渐显",
+        "textanim.rise.label" to "从下往上",
+        "textanim.pop.label" to "突然放大",
+        "textanim.bounce.label" to "弹一下落回去",
+        "settings.text_anim" to "文字生成动画",
+        "settings.text_anim_sub" to "模型逐字输出文字时，新出现的字可以叠加多种动画效果",
+        "settings.text_anim_amplitude" to "动画幅度",
+        "settings.text_anim_speed" to "文字动画速度",
+        "settings.text_anim_hint" to "幅度和速度同时作用于所有已选动画。",
+        "settings.text_anim_none" to "未选择动画，文字会直接出现",
     )
 }

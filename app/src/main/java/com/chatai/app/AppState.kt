@@ -1380,7 +1380,10 @@ class AppState(context: Context) {
             bgMode = "plain",
             bgImage = "",
             generationAnim = AppSettings().generationAnim,
-            generationAnimSpeed = AppSettings().generationAnimSpeed
+            generationAnimSpeed = AppSettings().generationAnimSpeed,
+            textAnims = AppSettings().textAnims,
+            textAnimAmplitude = AppSettings().textAnimAmplitude,
+            textAnimSpeed = AppSettings().textAnimSpeed
         )
         settings = keepAuto
         store.saveSettings(settings)

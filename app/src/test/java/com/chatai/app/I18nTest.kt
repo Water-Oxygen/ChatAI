@@ -70,6 +70,28 @@ class I18nTest {
     }
 
     @Test
+    fun textAnimationSettingsPersist() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = com.chatai.app.data.Store(context)
+        store.clearAllData()
+        val defaults = store.loadSettings()
+        assertEquals(setOf("fade"), defaults.textAnims)
+        assertEquals(1f, defaults.textAnimAmplitude, 0.001f)
+        assertEquals(1f, defaults.textAnimSpeed, 0.001f)
+        store.saveSettings(
+            defaults.copy(
+                textAnims = setOf("rise", "pop", "bounce"),
+                textAnimAmplitude = 1.4f,
+                textAnimSpeed = 0.7f
+            )
+        )
+        val loaded = store.loadSettings()
+        assertEquals(setOf("rise", "pop", "bounce"), loaded.textAnims)
+        assertEquals(1.4f, loaded.textAnimAmplitude, 0.001f)
+        assertEquals(0.7f, loaded.textAnimSpeed, 0.001f)
+    }
+
+    @Test
     fun searchProgressSettingPersistsAndDefaultsOn() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = com.chatai.app.data.Store(context)

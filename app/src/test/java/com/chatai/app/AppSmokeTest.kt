@@ -326,4 +326,36 @@ print(quick_sort([3, 6, 8, 10, 1, 2, 1]))
         rule.onNodeWithText("显示搜索状态提示").performScrollTo().assertExists()
         rule.onNodeWithText("设置").assertExists()
     }
+
+    @Test
+    fun textAppearanceAnimationSettings() {
+        seed()
+        rule.onNodeWithContentDescription("打开菜单").performClick()
+        rule.onNodeWithContentDescription("设置").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("文字生成动画").performScrollTo().assertExists()
+        // 默认选中“渐显”，再叠加“从下往上”和“突然放大”
+        rule.onNodeWithText("从下往上").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("突然放大").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("弹一下落回去").performScrollTo().assertExists()
+        rule.onNodeWithText("动画幅度").performScrollTo().assertExists()
+        rule.onNodeWithText("文字动画速度").performScrollTo().assertExists()
+
+        val prefs = rule.activity.getSharedPreferences("chatai_store", Context.MODE_PRIVATE)
+        val savedArr = JSONObject(prefs.getString("settings", "{}")).getJSONArray("textAnims")
+        val saved = (0 until savedArr.length()).map { savedArr.getString(it) }.toSet()
+        org.junit.Assert.assertEquals(setOf("fade", "rise", "pop"), saved)
+
+        // 全部取消后提示文字直接出现
+        rule.onNodeWithText("渐显").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("从下往上").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("突然放大").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("未选择动画，文字会直接出现").performScrollTo().assertExists()
+    }
 }
