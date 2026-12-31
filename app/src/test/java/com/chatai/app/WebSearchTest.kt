@@ -338,6 +338,55 @@ class WebSearchTest {
     }
 
     @Test
+    fun differentModelVariantsDoNotStandInForEachOther() {
+        val query = "GPT-6 Luna coding benchmark"
+        val astra = WebSearch.Result(
+            "GPT-6.3 Astra | ChatGPT Learn",
+            "https://learn.chatgpt.com/docs/whats-new/gpt-6-3-astra",
+            "GPT-6.3 Astra brings stronger coding and design skills to ChatGPT, Codex, and the API. It can now analyze audio and video directly."
+        )
+        assertFalse("问 Luna 时不能把 Astra 当相关结果", WebSearch.isRelevant(query, astra))
+        assertFalse(
+            "Astra 的正文不能当作 Luna 的资料",
+            WebSearch.isRelevantContent(listOf(query), astra.snippet + " 更多 coding benchmark 内容")
+        )
+        val luna = WebSearch.Result(
+            "GPT-6 Luna coding benchmark 成绩出炉",
+            "https://example.com/luna-benchmark",
+            "GPT-6 Luna 的 coding benchmark 成绩与 DeepSeek V4.1 Flash 对比"
+        )
+        assertTrue("真正讲 Luna 的结果应保留", WebSearch.isRelevant(query, luna))
+        assertTrue(
+            "真正讲 Luna 的正文应采用",
+            WebSearch.isRelevantContent(listOf(query), "GPT-6 Luna 在 coding benchmark 中表现如下：……")
+        )
+        // 问 DeepSeek V4.1 Flash 时，只有 DeepSeek 名字、型号不对的结果也不能混进来
+        val oldFlash = WebSearch.Result("DeepSeek V3 Flash 代码能力评测", "https://example.com/v3", "DeepSeek V3 Flash 代码能力")
+        assertFalse(WebSearch.isRelevant("DeepSeek V4.1 Flash 代码能力", oldFlash))
+    }
+
+    @Test
+    fun promotionalAccessNewsIsDroppedForCapabilityQueries() {
+        val query = "DeepSeek V4.1 Flash 代码能力"
+        val pr = WebSearch.Result(
+            "每日互动个知·智能工作站率先接入DeepSeek V4.1 Flash-1017,能力看板升级",
+            "https://finance.sina.com.cn/stock/enterprise/cn/2026-01-01/doc.shtml",
+            "每日互动宣布旗下个知·智能工作站率先接入 DeepSeek V4.1 Flash"
+        )
+        assertTrue("企业接入新闻稿不应占位能力类查询", WebSearch.isOffTopicNoise(query, pr))
+        val release = WebSearch.Result(
+            "DeepSeek V4.1 Flash正式发布",
+            "https://www.360kuai.com/pc/9e331b8e95573a0",
+            "能力提升方面，我们选取科学知识与推理（GPQA Diamond、HLE）、代码生成（Codeforces、DeepSWE v1.1、NL2Repo-Bench）与智能体任务……"
+        )
+        assertFalse("发布与技术内容不算噪声", WebSearch.isOffTopicNoise(query, release))
+        val normal = WebSearch.Result("每日互动与 DeepSeek 达成合作", "https://example.com/pr", "合作")
+        assertTrue(WebSearch.isOffTopicNoise(query, normal))
+        // 不是能力/评测类查询时，不按标题关键词误杀
+        assertFalse(WebSearch.isOffTopicNoise("DeepSeek V4.1 Flash API 接入教程", pr))
+    }
+
+    @Test
     fun formatNoResultExplainsSituation() {
         val text = WebSearch.formatNoResult(listOf("2026 开源大模型"), "搜索超时")
         assertTrue(text.contains("没有获取到任何有效网页结果"))

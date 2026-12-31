@@ -51,11 +51,15 @@ object WebSearch {
         suspend fun runSource(name: String, block: () -> List<Result>): SourceOutcome {
             return try {
                 val raw = block()
-                val useful = raw.filter { isUsefulResult(it.url) }
+                val useful = raw.filter { isUsefulResult(it.url) && !isOffTopicNoise(q, it) }
                 val relevant = useful.filter { isRelevant(q, it) }
-                // 严格过滤后为空时退回「至少沾边」的结果，避免整个来源一条都不剩；完全无关的仍不保留
+                // 严格过滤后为空时退回「至少沾边」的结果，避免整个来源一条都不剩；
+                // 但关键词里的产品/型号名必须真的出现，不能拿别的型号凑数
                 val kept = rankResults(
-                    if (relevant.isNotEmpty()) relevant else useful.filter { relevanceScore(q, it) > 0 },
+                    if (relevant.isNotEmpty()) relevant
+                    else useful.filter {
+                        relevanceScore(q, it) > 0 && matchesRequired(q, it.title + " " + it.snippet)
+                    },
                     q
                 )
                 SourceOutcome(name, kept, raw.size, raw.size - kept.size, null)
@@ -311,6 +315,55 @@ object WebSearch {
     )
     private val QUERY_UNITS = setOf("元", "块")
 
+    /** 查询里的常见限定/属性词，不当作必须出现的型号名 */
+    private val LATIN_GENERIC = setOf(
+        "coding", "code", "benchmark", "benchmarks", "bench", "specs", "spec", "specification",
+        "specifications", "review", "reviews", "test", "tests", "testing", "price", "prices",
+        "release", "released", "news", "api", "model", "models", "comparison", "compare", "vs",
+        "versus", "performance", "score", "scores", "rating", "ratings", "docs", "doc", "learn",
+        "guide", "tutorial", "how", "what", "best", "top", "latest", "update", "updates", "usage",
+        "using", "with", "for", "and", "or", "of", "in", "on", "to", "the", "is", "are"
+    )
+
+    /** 评价/对比类意图词：这类查询要的是能力与数据，不能被企业「率先接入」之类的新闻稿占位 */
+    private val EVAL_INTENT = listOf(
+        "能力", "评测", "实测", "性能", "跑分", "对比", "比较", "参数", "代码", "编程", "体验",
+        "benchmark", "coding", "performance", "review", "compare", "specs"
+    )
+    private val PR_NOISE = listOf(
+        "率先接入", "正式接入", "成功接入", "携手", "合作", "签约", "中标", "揭牌",
+        "荣获", "获评", "入选"
+    )
+
+    /** 标题像企业接入/合作新闻稿，却出现在问能力/评测的查询里：属于占位噪声 */
+    internal fun isOffTopicNoise(query: String, result: Result): Boolean {
+        val q = query.lowercase()
+        if (EVAL_INTENT.none { q.contains(it) }) return false
+        val title = result.title.lowercase()
+        return PR_NOISE.any { title.contains(it) }
+    }
+
+    /**
+     * 查询里必须真实出现的产品/型号名（英文或含数字的型号，如 gpt、luna、deepseek、v4、flash）。
+     * coding、benchmark 这类属性词不算型号，避免不同的型号（GPT-6 Luna 与 GPT-6.3 Astra）互相顶替。
+     */
+    internal fun requiredLatin(query: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (token in query.lowercase().split(TOKEN_SPLIT)) {
+            ALNUM_RUN.findAll(token).forEach { m ->
+                val run = m.value
+                if (run.length < 2) return@forEach
+                if (run.all { it.isDigit() }) return@forEach
+                if (run in LATIN_GENERIC) return@forEach
+                out.add(run)
+            }
+        }
+        return out.toList()
+    }
+
+    private fun matchesRequired(query: String, text: String): Boolean =
+        requiredLatin(query).all { text.contains(it) }
+
     /** 查询按空格/标点拆出的一个词项组：anchors 是可匹配的中文词/切片与英文词，numeric 是纯数字 */
     internal data class QueryTermGroup(val anchors: List<String>, val numeric: List<String>)
 
@@ -389,6 +442,7 @@ object WebSearch {
         val groups = queryGroups(query)
         if (groups.isEmpty()) return true
         val text = (result.title + " " + result.snippet).lowercase()
+        if (!matchesRequired(query, text)) return false
         val compact = compactDigits(text)
         var matched = 0
         var strong = false
@@ -407,6 +461,10 @@ object WebSearch {
         val groups = queries.flatMap { queryGroups(it) }
         if (groups.isEmpty()) return true
         val text = content.lowercase()
+        // 正文至少要完整包含某一组查询里的产品/型号名，别的型号的评测不能拿来当资料
+        if (queries.any { requiredLatin(it).isNotEmpty() } && queries.none { matchesRequired(it, text) }) {
+            return false
+        }
         val compact = compactDigits(text)
         val hasStrongAnchor = groups.any { g -> g.anchors.any { it.length >= 2 } }
         if (hasStrongAnchor) {

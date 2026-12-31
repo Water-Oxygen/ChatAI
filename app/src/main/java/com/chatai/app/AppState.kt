@@ -716,7 +716,8 @@ class AppState(context: Context) {
             "需要搜索时，根据问题与对话上下文提炼 1 到 3 组搜索关键词，追问时补全指代对象，不要照抄原句。" +
             "关键词必须像真人在搜索框里输入的简短查询，一般 2 到 5 个词、不超过 20 个字，只保留「核心对象 + 一两个限定词」，例如「iPhone 15 参数」「iPhone 15 评测 续航」「小米 17 Pro Max 参数」；" +
             "绝对不要把多个并列名词堆成很长一串（反例：「Apple iPhone 15 技术规格 屏幕 芯片 摄像头 电池」，这种堆砌会被搜索引擎当作品牌词，只返回官网首页），也不要加「官方」「官网」这类词；" +
-            "涉及国外产品、人物或事件时可以用简短英文关键词（如「iPhone 15 specs」），也可以中英结合，但不要同时重复品牌的中英文名称；" +
+            "若涉及国外产品、人物或事件也可以用简短英文关键词（如「iPhone 15 specs」），但关键词语言要与用户提问一致：用户用中文提问时就用中文关键词（型号/品牌保留原文，如「GPT-6 Luna 代码能力」「iPhone 17 Pro 续航 评测」），不要整组改写成英文；只有用户用英文提问时才用英文关键词；" +
+            "只使用用户问题或对话上下文中真实出现的产品型号与名称，不要自行猜测、改写或补全型号后缀/代号；" +
             "并判断是否需要打开搜索结果中的网页阅读正文：问题涉及新闻、具体数据、教程步骤、原文细节、对比评测或需要准确引用时填「需要」，" +
             "只需简单事实、常识或看搜索摘要就能回答时填「不需要」。" +
             "严格按以下格式输出，不要编号、引号、解释或输出其他内容：\n" +
@@ -832,8 +833,11 @@ class AppState(context: Context) {
                                 "${it.title} | ${it.url}" + if (it.snippet.isNotBlank()) " | ${it.snippet.take(80)}" else ""
                             }
                         )
-                        // 与搜索词明显无关的结果（只靠数字命中的汇率页、端口页、招聘页等）不发给模型
-                        val kept = results.filter { WebSearch.isRelevant(q, it) }.ifEmpty { results }
+                        // 与搜索词明显无关的结果（别的型号、只靠数字命中的汇率页、端口页、招聘页等）不发给模型
+                        val kept = results.filter { WebSearch.isRelevant(q, it) }
+                        if (kept.isEmpty() && results.isNotEmpty()) {
+                            logDiag("搜索", "「$q」的 ${results.size} 条结果都不相关，已丢弃")
+                        }
                         kept.forEach { r -> if (seen.add(r.url)) all.add(r) }
                     }
                 }
