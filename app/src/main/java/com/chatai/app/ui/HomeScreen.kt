@@ -285,7 +285,6 @@ fun HomeScreen(
                             textAnimModes = state.settings.textAnims,
                             textAnimAmplitude = state.settings.textAnimAmplitude,
                             textAnimSpeed = state.settings.textAnimSpeed,
-                            modifier = Modifier.animateItem(),
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
                                 state.toast(tr("common.copied"))
@@ -301,7 +300,7 @@ fun HomeScreen(
                         )
                     }
                     if (showSearchingBanner) {
-                        item {
+                        item(key = "search_banner") {
                             SearchStatusBanner(state = state)
                         }
                     }

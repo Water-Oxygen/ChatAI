@@ -1,11 +1,13 @@
 package com.chatai.app
 
 import androidx.compose.ui.text.style.TextMotion
+import com.chatai.app.ui.CharAnimState
 import com.chatai.app.ui.charAnimTransform
 import com.chatai.app.ui.newTextRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,6 +100,97 @@ class TextAnimTest {
         // 首次出现的长文本只取末尾，避免整段一起动
         val fresh = newTextRange("", "0123456789abcdef")
         assertEquals(6 until 16, fresh)
+    }
+
+
+    @Test
+    fun eachNewCharGetsItsOwnSequentialStartTime() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        state.sync("你好世界", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertEquals(4, state.items.size)
+        assertTrue(state.items.all { it.startNanos == -1L })
+
+        val t0 = 1_000_000_000L
+        state.tick(t0)
+        assertEquals(listOf(t0, t0 + stagger, t0 + 2 * stagger, t0 + 3 * stagger), state.items.map { it.startNanos })
+
+        // 流式过程中再来一批字：排在上一批后面，不打断、不重叠
+        state.sync("你好世界，再见", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertEquals(7, state.items.size)
+        val t1 = t0 + 10_000_000L
+        state.tick(t1)
+        assertEquals(listOf(t0, t0 + stagger, t0 + 2 * stagger, t0 + 3 * stagger, t0 + 4 * stagger, t0 + 5 * stagger, t0 + 6 * stagger), state.items.map { it.startNanos })
+
+        // 播完后移除
+        state.tick(t0 + 10 * stagger + dur)
+        assertTrue(state.items.isEmpty())
+    }
+
+    @Test
+    fun rewritingTextDoesNotReplayOrFlickerExistingChars() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        state.sync("abc", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertEquals(3, state.items.size)
+        // 行内标记闭合等导致文字被改写：旧字不再播放动画
+        state.sync("XYZW", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertTrue(state.items.isEmpty())
+        // 缩短同理
+        state.sync("XYZ", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertTrue(state.items.isEmpty())
+        // 只在真正追加的新字上登记
+        state.sync("XYZ新字", streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertEquals(listOf(3, 4), state.items.map { it.index })
+    }
+
+    @Test
+    fun staticHistoryTextNeverAnimates() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        state.sync("历史消息内容", streaming = false, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        assertTrue(state.items.isEmpty())
+        assertFalse(state.engaged)
+        // 没有选中任何动画时也不登记
+        state.sync("新内容", streaming = true, modes = emptySet(), durationNanos = dur, staggerNanos = stagger)
+        assertTrue(state.items.isEmpty())
+    }
+
+    @Test
+    fun backlogIsCappedWhenTextArrivesTooFast() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        val t0 = 1_000_000_000L
+        var text = ""
+        // 每帧都来 4 个字，远快于逐字排程，队列不能被无限拖长
+        var expected = 0
+        repeat(12) { round ->
+            text += "abcd"
+            state.sync(text, streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+            state.tick(t0 + round * 16_000_000L)
+            expected++
+        }
+        assertTrue("排队中的条目应被限制", state.items.size <= 20)
+        val last = state.items.maxOf { it.startNanos }
+        assertTrue("最后一字不会排到很久以后", last <= t0 + 12 * 16_000_000L + 600_000_000L)
+        assertTrue(expected > 0)
+    }
+
+    @Test
+    fun emojiClustersAreNotSplitByAnimation() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        val text = "你好😀吗"
+        state.sync(text, streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        // 代理对作为一个整体，仅登记一次
+        val emojiIndex = text.indexOf("😀")
+        assertTrue(state.items.none { it.index == emojiIndex + 1 })
+        assertTrue(state.items.any { it.index == emojiIndex })
     }
 
     @Test

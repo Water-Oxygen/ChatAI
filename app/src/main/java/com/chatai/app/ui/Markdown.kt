@@ -245,13 +245,108 @@ fun inlineAnnotated(
     }
 }
 
-/** 一批同时到达的字符的入场动画，各批次独立计时、并行播放 */
-private class CharAnimBatch(
-    val start: Int,
-    val count: Int,
-    val startNanos: Long,
-    val durationNanos: Long
+/** 单个字的入场动画条目；startNanos 为 -1 表示还在排队，等下一帧分配开始时间 */
+internal class CharAnimItem(
+    val index: Int,
+    val durationNanos: Long,
+    val staggerNanos: Long,
+    var startNanos: Long = -1L
 )
+
+/**
+ * 逐字入场动画的调度状态：新到的字按顺序排队、每个字错开一小段时间依次开始，
+ * 不打断前面还在播的字，也不会把已经显示过的字重新遮住（避免闪动）。
+ * 这里只保存普通字段，由 Compose 侧的帧循环驱动，便于单元测试。
+ */
+internal class CharAnimState {
+    val items = ArrayList<CharAnimItem>()
+    var prevPlain: String = ""
+    var engaged: Boolean = false
+    var lastTickNanos: Long = -1L
+
+    fun clear() {
+        items.clear()
+    }
+
+    /** 已排到的最靠后的字开始时间；没有已排程的字时返回 Long.MIN_VALUE */
+    private fun plannedEnd(): Long {
+        var end = Long.MIN_VALUE
+        for (it in items) {
+            if (it.startNanos >= 0) end = maxOf(end, it.startNanos + it.staggerNanos)
+        }
+        return end
+    }
+
+    /**
+     * 文字变化时调用（在组合阶段同步执行）：只对本次追加的新字符登记动画。
+     * 文字被改写或缩短时清空旧动画，已显示的字直接保留，不会闪。
+     */
+    fun sync(
+        plain: String,
+        streaming: Boolean,
+        modes: Set<String>,
+        durationNanos: Long,
+        staggerNanos: Long
+    ) {
+        if (modes.isEmpty() || plain.isEmpty()) {
+            clear()
+            prevPlain = plain
+            engaged = false
+            return
+        }
+        if (!streaming && !engaged) {
+            clear()
+            prevPlain = plain
+            return
+        }
+        if (streaming) engaged = true
+        val prev = prevPlain
+        prevPlain = plain
+        if (plain == prev) return
+        if (!plain.startsWith(prev)) {
+            // Markdown 重新分段、行内标记闭合等导致文字被改写或缩短：清空，不重播旧字
+            clear()
+            return
+        }
+        // 模型输出太快、队列已经排到很后面时，这一批字直接显示，避免动画无限落后
+        val planned = plannedEnd()
+        if (planned > lastTickNanos && lastTickNanos > 0 &&
+            planned - lastTickNanos > TEXT_ANIM_MAX_BACKLOG_NANOS
+        ) return
+        val from = maxOf(prev.length, plain.length - TEXT_ANIM_MAX_CHARS)
+        val range = expandClusterRange(plain, from, plain.length)
+        var i = range.first
+        while (i < plain.length && i <= range.last) {
+            items.add(CharAnimItem(i, durationNanos, staggerNanos))
+            i = nextClusterEnd(plain, i)
+        }
+        // 控制同时在播的字数：超出的最早条目直接落地显示
+        while (items.size > TEXT_ANIM_MAX_CHARS * 2) items.removeAt(0)
+    }
+
+    /** 帧回调：给排队中的字依次分配开始时间、移除已播完的字；返回动画集合是否减少 */
+    fun tick(now: Long): Boolean {
+        lastTickNanos = now
+        var changed = false
+        val expired = items.any { it.startNanos >= 0 && now - it.startNanos >= it.durationNanos }
+        if (expired) {
+            items.removeAll { it.startNanos >= 0 && now - it.startNanos >= it.durationNanos }
+            changed = true
+        }
+        var cursor = Long.MIN_VALUE
+        for (it in items) {
+            if (it.startNanos >= 0) cursor = maxOf(cursor, it.startNanos + it.staggerNanos)
+        }
+        for (it in items) {
+            if (it.startNanos < 0) {
+                val start = if (cursor == Long.MIN_VALUE) now else maxOf(now, cursor)
+                it.startNanos = start
+                cursor = start + it.staggerNanos
+            }
+        }
+        return changed
+    }
+}
 
 /** 单个字符在某一帧的动画状态，只影响绘制，不参与排版 */
 internal data class CharAnimTransform(
@@ -263,10 +358,10 @@ internal data class CharAnimTransform(
     val alpha: Float = 1f
 )
 
-private const val TEXT_ANIM_BASE_MS = 420f
-private const val TEXT_ANIM_STAGGER = 0.45f
+private const val TEXT_ANIM_BASE_MS = 380f
+private const val TEXT_ANIM_STAGGER_MS = 24f
 private const val TEXT_ANIM_MAX_CHARS = 10
-private const val TEXT_ANIM_MAX_BATCHES = 16
+private const val TEXT_ANIM_MAX_BACKLOG_NANOS = 550_000_000L
 
 private fun easeOutCubic(t: Float): Float {
     val x = 1f - t
@@ -447,110 +542,35 @@ private fun AnimatedTextBlock(
     modifier: Modifier = Modifier
 ) {
     val plain = annotated.text
-    val batches = remember { mutableListOf<CharAnimBatch>() }
+    val anim = remember { CharAnimState() }
     var clock by remember { mutableLongStateOf(0L) }
     var maskVersion by remember { mutableIntStateOf(0) }
-    var prevPlain by remember { mutableStateOf("") }
-    // 本块是否进入过流式输出；生成结束后保持为 true，直到最后一批动画播完
-    var engaged by remember { mutableStateOf(false) }
-    val active = modes.isNotEmpty() && plain.isNotEmpty() && (streaming || engaged)
+    val durationNanos = ((TEXT_ANIM_BASE_MS / speed) * 1_000_000f).toLong()
+        .coerceIn(120_000_000L, 900_000_000L)
+    val staggerNanos = ((TEXT_ANIM_STAGGER_MS / speed) * 1_000_000f).toLong()
+        .coerceIn(8_000_000L, 120_000_000L)
 
-    // 帧时钟：流式输出期间或还有动画批次时推进；clock 只在绘制阶段读取，不触发重组
-    LaunchedEffect(streaming, modes, speed, engaged) {
-        if (modes.isEmpty() || (!streaming && !engaged)) {
-            if (batches.isNotEmpty()) {
-                batches.clear()
-                maskVersion++
-            }
-            return@LaunchedEffect
-        }
+    // 在组合阶段同步登记新字：遮罩和动画从同一帧开始，不会出现先露字再遮住的闪烁
+    anim.sync(plain, streaming, modes, durationNanos, staggerNanos)
+
+    // 帧时钟：有字在排队或播放时推进；生成结束后继续把剩下的字按顺序播完再停
+    LaunchedEffect(streaming, modes, speed) {
+        if (modes.isEmpty() || (!streaming && !anim.engaged)) return@LaunchedEffect
         while (isActive) {
-            val keepGoing = withFrameNanos { now ->
-                if (batches.isNotEmpty()) {
+            withFrameNanos { now ->
+                if (anim.items.isNotEmpty()) {
                     clock = now
-                    val before = batches.size
-                    batches.removeAll { now - it.startNanos >= it.durationNanos }
-                    if (batches.size != before) maskVersion++
+                    if (anim.tick(now)) maskVersion++
                 }
-                streaming || batches.isNotEmpty()
             }
-            if (!keepGoing) {
-                if (engaged) engaged = false
-                break
-            }
+            if (!streaming && anim.items.isEmpty()) break
         }
+        if (!streaming) anim.engaged = false
     }
 
-    // 文本变化时只登记新增字符，不打断前面还在播放的批次
-    LaunchedEffect(plain, streaming, modes, speed) {
-        val prev = prevPlain
-        prevPlain = plain
-        if (modes.isEmpty() || plain.isEmpty()) {
-            if (batches.isNotEmpty()) {
-                batches.clear()
-                maskVersion++
-            }
-            if (engaged) engaged = false
-            return@LaunchedEffect
-        }
-        if (!streaming && !engaged) {
-            // 打开历史对话等静态展示：不播放动画
-            if (batches.isNotEmpty()) {
-                batches.clear()
-                maskVersion++
-            }
-            return@LaunchedEffect
-        }
-        if (streaming && !engaged) engaged = true
-        val range = newTextRange(prev, plain)
-        if (range == null) {
-            // 文字变短或不变：如果之前不是追加关系，旧批次下标可能失效
-            if (batches.isNotEmpty() && prev.isNotEmpty() && !plain.startsWith(prev)) {
-                batches.clear()
-                maskVersion++
-            }
-            return@LaunchedEffect
-        }
-        val trimmed = maxOf(range.first, plain.length - TEXT_ANIM_MAX_CHARS)
-        val cluster = expandClusterRange(plain, trimmed, plain.length)
-        val now = withFrameNanos { it }
-        // 行内标记闭合等情况会让可见文字整体变化，旧批次的下标不再可靠
-        if (prev.isNotEmpty() && !plain.startsWith(prev)) batches.clear()
-        val durationNanos = ((TEXT_ANIM_BASE_MS / speed) * 1_000_000f).toLong()
-            .coerceIn(100_000_000L, 1_200_000_000L)
-        batches.add(CharAnimBatch(cluster.first, cluster.last - cluster.first + 1, now, durationNanos))
-        batches.removeAll { now - it.startNanos >= it.durationNanos }
-        while (batches.size > TEXT_ANIM_MAX_BATCHES) batches.removeAt(0)
-        maskVersion++
-        if (streaming && !engaged) engaged = true
-    }
-
-    // 正在动画的字符集合：已登记的批次 + 刚到达但尚未登记的新字符
-    val pending = if (active) newTextRange(prevPlain, plain) else null
-    val masked = remember(annotated, maskVersion, pending, active) {
-        if (!active) {
-            annotated
-        } else {
-            val mask = BooleanArray(plain.length)
-            var any = false
-            if (pending != null) {
-                val from = maxOf(0, pending.first)
-                val to = minOf(plain.length - 1, pending.last)
-                for (i in from..to) if (i in mask.indices) {
-                    mask[i] = true
-                    any = true
-                }
-            }
-            for (b in batches) {
-                val from = b.start.coerceAtLeast(0)
-                val to = minOf(plain.length, b.start + b.count)
-                for (i in from until to) {
-                    mask[i] = true
-                    any = true
-                }
-            }
-            if (any) annotated.withMaskedChars(mask) else annotated
-        }
+    // 只有正在排队或播放中的字才遮住，其余字始终正常绘制，不会闪动
+    val masked = remember(annotated, maskVersion, streaming, modes) {
+        if (anim.items.isEmpty()) annotated else annotated.withMaskedChars(maskFor(plain, anim.items))
     }
 
     val measurer = rememberTextMeasurer()
@@ -562,36 +582,45 @@ private fun AnimatedTextBlock(
         style = style,
         modifier = modifier.drawWithContent {
             drawContent()
-            if (!active || batches.isEmpty()) return@drawWithContent
+            val moving = anim.items
+            if (moving.isEmpty() || modes.isEmpty()) return@drawWithContent
             val rt = layout ?: return@drawWithContent
             if (rt.layoutInput.text != masked) return@drawWithContent
             val now = clock
             val emPx = if (style.fontSize.isSp) style.fontSize.toPx() else rt.size.height * 0.42f
-            for (batch in batches) {
-                val elapsed = now - batch.startNanos
-                if (elapsed < 0L) continue
-                val global = (elapsed.toFloat() / batch.durationNanos).coerceIn(0f, 1f)
-                for (j in 0 until batch.count) {
-                    val idx = batch.start + j
-                    if (idx !in plain.indices) continue
-                    val delay = if (batch.count <= 1) 0f else TEXT_ANIM_STAGGER * j / (batch.count - 1)
-                    val progress = ((global - delay) / (1f - TEXT_ANIM_STAGGER)).coerceIn(0f, 1f)
-                    drawAnimatedChar(
-                        rt = rt,
-                        annotated = annotated,
-                        plain = plain,
-                        style = style,
-                        index = idx,
-                        tr = charAnimTransform(progress, modes, amplitude),
-                        emPx = emPx,
-                        measurer = measurer,
-                        cache = singleCache
-                    )
-                }
+            for (item in moving) {
+                val start = item.startNanos
+                if (start < 0) continue
+                val elapsed = now - start
+                if (elapsed < 0) continue
+                if (item.index !in plain.indices) continue
+                val progress = (elapsed.toFloat() / item.durationNanos).coerceIn(0f, 1f)
+                drawAnimatedChar(
+                    rt = rt,
+                    annotated = annotated,
+                    plain = plain,
+                    style = style,
+                    index = item.index,
+                    tr = charAnimTransform(progress, modes, amplitude),
+                    emPx = emPx,
+                    measurer = measurer,
+                    cache = singleCache
+                )
             }
         },
         onTextLayout = { layout = it }
     )
+}
+
+/** 正在动画中的字（按完整字簇）在文本里的位置 */
+private fun maskFor(plain: String, items: List<CharAnimItem>): BooleanArray {
+    val mask = BooleanArray(plain.length)
+    for (item in items) {
+        if (item.index !in plain.indices) continue
+        val end = minOf(nextClusterEnd(plain, item.index), plain.length)
+        for (i in item.index until end) mask[i] = true
+    }
+    return mask
 }
 
 /** 在排版好的位置上重绘单个字簇，并应用位移、缩放、旋转和透明度 */
