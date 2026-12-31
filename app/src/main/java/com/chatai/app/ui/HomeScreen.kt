@@ -180,6 +180,7 @@ fun HomeScreen(
     val summaryCount = activeConv?.summaryCount ?: 0
     val showSummary = summary.isNotBlank()
     val headerOffset = if (showSummary) 1 else 0
+    val showSearchingBanner = state.searching && state.settings.showSearchInfo
 
     // 是否自动跟随流式输出的底部：用户手动滑动时立即暂停，
     // 只有重新滑回底部才恢复，避免生成过程中把用户“拽回去”
@@ -190,6 +191,12 @@ fun HomeScreen(
         if (messages.isNotEmpty()) {
             followBottom = true
             listState.animateScrollToItem(messages.lastIndex + headerOffset)
+        }
+    }
+    // 开始搜索时把搜索状态条滚入视野
+    LaunchedEffect(showSearchingBanner) {
+        if (showSearchingBanner && followBottom) {
+            listState.animateScrollToItem(messages.size + headerOffset)
         }
     }
     // 监听用户拖拽：开始拖动立即停止跟随，松手后只有回到底部才恢复
@@ -239,7 +246,7 @@ fun HomeScreen(
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && !showSearchingBanner) {
                 EmptyState(
                     state = state,
                     onOpenModelPicker = onOpenModelPicker,
@@ -282,44 +289,11 @@ fun HomeScreen(
                             onShowSearch = { traceTarget = it }
                         )
                     }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = state.searching && state.settings.showSearchInfo,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GenerationAnimation(
-                        styleId = state.settings.generationAnim,
-                        speed = state.settings.generationAnimSpeed,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        size = 18.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = when {
-                            state.openingPages -> "正在打开网页查看详细内容…"
-                            state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
-                            else -> "正在用必应搜索「${state.searchingQuery}」…"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (showSearchingBanner) {
+                        item(key = "search_status") {
+                            SearchStatusBanner(state = state, modifier = Modifier.animateItem())
+                        }
+                    }
                 }
             }
         }
@@ -521,6 +495,7 @@ fun HomeScreen(
 
     if (attachmentOpen) {
         AttachmentSheet(
+            state = state,
             onDismiss = { attachmentOpen = false },
             onCamera = { launchCamera() },
             onPhotos = {
@@ -842,6 +817,40 @@ private fun EmptyState(
     }
 }
 
+/** 搜索进行中的状态条：显示在消息列表末尾（模型即将回复的位置） */
+@Composable
+private fun SearchStatusBanner(state: AppState, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GenerationAnimation(
+                styleId = state.settings.generationAnim,
+                speed = state.settings.generationAnimSpeed,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                size = 18.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = when {
+                    state.openingPages -> "正在打开网页查看详细内容…"
+                    state.searchingQuery.isBlank() -> "正在判断是否需要联网搜索…"
+                    else -> "正在搜索「${state.searchingQuery}」…"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 /** 助手消息下方的搜索摘要条：点击查看 AI 搜索了什么 */
 @Composable
 private fun SearchTraceChip(trace: SearchTrace, onClick: () -> Unit) {
@@ -1041,12 +1050,12 @@ private fun SearchTraceDialog(trace: SearchTrace, onDismiss: () -> Unit) {
                                                 Spacer(Modifier.width(6.dp))
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
-                                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                                    color = MaterialTheme.colorScheme.primaryContainer
                                                 ) {
                                                     Text(
                                                         "已读正文",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }

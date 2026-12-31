@@ -5,6 +5,7 @@
 
 package com.chatai.app.ui
 
+import com.chatai.app.AppState
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
@@ -33,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -65,6 +67,7 @@ import java.io.ByteArrayOutputStream
 
 @Composable
 fun AttachmentSheet(
+    state: AppState,
     onDismiss: () -> Unit,
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
@@ -88,39 +91,144 @@ fun AttachmentSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val container = MaterialTheme.colorScheme.secondaryContainer
-            AttachTile(
-                icon = AppIcons.Camera,
-                label = "拍摄",
-                container = container,
-                modifier = Modifier.weight(1f)
-            ) { closeThen(onCamera) }
-            AttachTile(
-                icon = AppIcons.Photo,
-                label = "照片",
-                container = container,
-                modifier = Modifier.weight(1f)
-            ) { closeThen(onPhotos) }
-            AttachTile(
-                icon = AppIcons.Brush,
-                label = "草图",
-                container = container,
-                modifier = Modifier.weight(1f)
-            ) { closeThen(onSketch) }
-            AttachTile(
-                icon = AppIcons.UploadFile,
-                label = "上传文件",
-                container = container,
-                modifier = Modifier.weight(1f)
-            ) { closeThen(onFile) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val container = MaterialTheme.colorScheme.secondaryContainer
+                AttachTile(
+                    icon = AppIcons.Camera,
+                    label = "拍摄",
+                    container = container,
+                    modifier = Modifier.weight(1f)
+                ) { closeThen(onCamera) }
+                AttachTile(
+                    icon = AppIcons.Photo,
+                    label = "照片",
+                    container = container,
+                    modifier = Modifier.weight(1f)
+                ) { closeThen(onPhotos) }
+                AttachTile(
+                    icon = AppIcons.Brush,
+                    label = "草图",
+                    container = container,
+                    modifier = Modifier.weight(1f)
+                ) { closeThen(onSketch) }
+                AttachTile(
+                    icon = AppIcons.UploadFile,
+                    label = "上传文件",
+                    container = container,
+                    modifier = Modifier.weight(1f)
+                ) { closeThen(onFile) }
+            }
+
+            val model = state.currentModel
+            val hasModel = model != null
+            AttachToggleRow(
+                icon = AppIcons.Search,
+                title = "联网搜索",
+                subtitle = when {
+                    !hasModel -> "添加模型后可用"
+                    model?.searchEnabled == true -> "回复前会先判断并联网检索资料"
+                    else -> "已关闭，直接回答"
+                },
+                checked = model?.searchEnabled == true,
+                enabled = hasModel,
+                onClickDisabled = { state.toast("请先添加模型") },
+                onCheckedChange = { on ->
+                    val m = state.currentModel
+                    if (m != null) state.setSearchEnabled(m.id, on)
+                }
+            )
+            AttachToggleRow(
+                icon = AppIcons.Sparkle,
+                title = "深度思考",
+                subtitle = when {
+                    !hasModel -> "添加模型后可用"
+                    model?.thinkingEnabled == true -> "已开启，会展示思考过程"
+                    else -> "已关闭，不展示思考过程"
+                },
+                checked = model?.thinkingEnabled == true,
+                enabled = hasModel,
+                onClickDisabled = { state.toast("请先添加模型") },
+                onCheckedChange = { on ->
+                    val m = state.currentModel
+                    if (m != null) state.setThinkingEnabled(m.id, on)
+                }
+            )
         }
+    }
+}
+
+@Composable
+private fun AttachToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onClickDisabled: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bouncePress(interaction, 0.98f)
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(interactionSource = interaction, indication = null) {
+                if (enabled) onCheckedChange(!checked) else onClickDisabled()
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (checked) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHighest
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        // 整行可点击切换，开关只负责展示状态，避免重复触发
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled
+        )
     }
 }
 

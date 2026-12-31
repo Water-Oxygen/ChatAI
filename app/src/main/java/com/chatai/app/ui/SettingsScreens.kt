@@ -1034,13 +1034,13 @@ private fun MemoryCard(item: MemoryItem, onEdit: () -> Unit, onDelete: () -> Uni
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (item.source == "自动") MaterialTheme.colorScheme.tertiaryContainer
+                    color = if (item.source == "自动") MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerHighest
                 ) {
                     Text(
                         text = item.source,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (item.source == "自动") MaterialTheme.colorScheme.onTertiaryContainer
+                        color = if (item.source == "自动") MaterialTheme.colorScheme.onPrimaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
