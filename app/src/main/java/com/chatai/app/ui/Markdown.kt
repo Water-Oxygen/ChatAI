@@ -2,7 +2,6 @@ package com.chatai.app.ui
 
 import com.chatai.app.util.tr
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,8 +56,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 
 sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -238,6 +241,14 @@ fun inlineAnnotated(
     }
 }
 
+/** 一批同时到达的字符的入场动画，各批次独立计时、并行播放 */
+private class CharAnimBatch(
+    val start: Int,
+    val count: Int,
+    val startNanos: Long,
+    val durationNanos: Long
+)
+
 @Composable
 fun MarkdownText(
     text: String,
@@ -255,46 +266,84 @@ fun MarkdownText(
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val codeFg = MaterialTheme.colorScheme.onSurface
 
-    // 流式输出时只让“本次新到的字”做一次入场动画，避免整段尾巴反复抖动
-    val reveal = remember { Animatable(1f) }
-    var prevText by remember { mutableStateOf("") }
-    var tailCount by remember { mutableIntStateOf(0) }
+    // 每批新到达的字单独记录起始时间，所有批次并行播放；播完自动移除
+    val batches = remember { mutableStateListOf<CharAnimBatch>() }
+    var clockNanos by remember { mutableLongStateOf(0L) }
+    var prevLastText by remember { mutableStateOf("") }
+    var prevLastKind by remember { mutableStateOf("") }
     val amp = textAnimAmplitude.coerceIn(0.2f, 2f)
     val speed = textAnimSpeed.coerceIn(0.4f, 2f)
+
+    // 流式输出期间逐帧推进时钟；没有动画批次时不写状态，不会触发重组
+    LaunchedEffect(streaming, textAnimModes, speed) {
+        if (!streaming || textAnimModes.isEmpty()) {
+            batches.clear()
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            withFrameNanos { now ->
+                if (batches.isNotEmpty()) {
+                    batches.removeAll { now - it.startNanos >= it.durationNanos }
+                    clockNanos = now
+                }
+            }
+        }
+    }
+
+    // 文本变化时只把新增字符登记成新批次，不打断还在播放的旧批次
     LaunchedEffect(text, streaming, textAnimModes, speed) {
         if (!streaming) {
-            prevText = ""
-            tailCount = 0
-            reveal.snapTo(1f)
+            prevLastText = ""
+            prevLastKind = ""
+            batches.clear()
             return@LaunchedEffect
         }
-        val prev = prevText
-        val added = if (prev.isNotEmpty() && text.startsWith(prev)) {
-            text.length - prev.length
-        } else {
-            text.length
+        // 与帧时钟对齐，避免时间基准不一致导致进度错乱
+        val now = withFrameNanos { it }
+        val lastBlock = blocks.lastOrNull()
+        val lastText = when (lastBlock) {
+            is MdBlock.Heading -> lastBlock.text
+            is MdBlock.Paragraph -> lastBlock.text
+            is MdBlock.ListBlock -> lastBlock.items.lastOrNull() ?: ""
+            is MdBlock.Quote -> lastBlock.text
+            else -> ""
         }
-        prevText = text
-        if (textAnimModes.isEmpty() || added <= 0) {
-            tailCount = 0
-            reveal.snapTo(1f)
-            return@LaunchedEffect
+        val kind = lastBlock?.let { it::class.simpleName } ?: ""
+        val prev = prevLastText
+        val sameKind = kind == prevLastKind
+        var startIdx = -1
+        var added = 0
+        when {
+            lastText.isEmpty() -> {}
+            prev.isNotEmpty() && sameKind && lastText.startsWith(prev) -> {
+                added = lastText.length - prev.length
+                startIdx = prev.length
+            }
+            lastText != prev || !sameKind -> {
+                // 新段落/标题/列表项出现时，只给末尾几个字做入场动画
+                added = minOf(lastText.length, 8)
+                startIdx = lastText.length - added
+                if (!sameKind) batches.clear()
+            }
         }
-        tailCount = added.coerceIn(1, 8)
-        reveal.snapTo(0f)
-        reveal.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = (380f / speed).toInt().coerceIn(90, 1600),
-                easing = LinearEasing
-            )
-        )
+        prevLastText = lastText
+        prevLastKind = kind
+        if (textAnimModes.isEmpty() || added <= 0 || startIdx < 0) return@LaunchedEffect
+        // 一次到达的字过多时只保留最后 12 个，避免单帧塞入过多样式导致卡顿
+        if (added > 12) {
+            startIdx = lastText.length - 12
+            added = 12
+        }
+        val durationNanos = (380f / speed).toInt().coerceIn(90, 1600) * 1_000_000L
+        batches.add(CharAnimBatch(startIdx, added, now, durationNanos))
+        // 快速生成时可能同时存在很多批次，只保留最近 32 批
+        batches.removeAll { now - it.startNanos >= it.durationNanos }
+        while (batches.size > 32) batches.removeAt(0)
     }
-    val progress = reveal.value
 
     fun animated(annotated: AnnotatedString, baseColor: Color, baseSize: TextUnit): AnnotatedString =
-        if (streaming && tailCount > 0) {
-            annotated.withTailReveal(progress, baseColor, tailCount, textAnimModes, amp, baseSize)
+        if (streaming && batches.isNotEmpty()) {
+            annotated.withCharAnims(baseColor, baseSize, batches, clockNanos, textAnimModes, amp)
         } else {
             annotated
         }
@@ -402,47 +451,51 @@ private fun easeOutBack(t: Float): Float {
 }
 
 /**
- * 给文案末尾新到的若干字符叠加用户选择的入场动画（可多选）。
- * 仅通过 SpanStyle 的颜色/字号/基线偏移实现，保证 Markdown 排版与换行不受影响。
+ * 给所有仍在播放动画的字符叠加用户选择的入场效果（可多选）。
+ * 仅通过 SpanStyle 的颜色/字号/基线偏移实现，不影响 Markdown 排版与换行。
  */
-private fun AnnotatedString.withTailReveal(
-    progress: Float,
+private fun AnnotatedString.withCharAnims(
     baseColor: Color,
-    tailCount: Int,
+    baseSize: TextUnit,
+    batches: List<CharAnimBatch>,
+    nowNanos: Long,
     modes: Set<String>,
-    amplitude: Float,
-    baseSize: TextUnit
+    amplitude: Float
 ): AnnotatedString {
-    if (modes.isEmpty() || tailCount <= 0 || progress >= 0.999f || length == 0) return this
-    val count = minOf(length, tailCount.coerceIn(1, 8))
-    val start = length - count
+    if (modes.isEmpty() || batches.isEmpty() || length == 0) return this
     val fade = "fade" in modes
     val rise = "rise" in modes
     val pop = "pop" in modes
     val bounce = "bounce" in modes
-    // 相邻字符错开一点开始时间，形成逐字入场而不是整排一起动
     val stagger = 0.45f
     val span = 1f - stagger
     return buildAnnotatedString {
-        append(this@withTailReveal)
-        for (j in 0 until count) {
-            val delay = if (count <= 1) 0f else stagger * j / (count - 1)
-            val t = ((progress - delay) / span).coerceIn(0f, 1f)
-            val eased = easeOutCubic(t)
-            var shiftEm = 0f
-            if (rise) {
-                shiftEm += (easeOutBack(t) - 1f) * 0.32f * amplitude
-            }
-            if (bounce) {
-                shiftEm += kotlin.math.sin(Math.PI.toFloat() * t) * 0.22f * amplitude
-            }
-            val style = SpanStyle(
-                color = if (fade) baseColor.copy(alpha = baseColor.alpha * eased) else Color.Unspecified,
-                fontSize = if (pop) baseSize * (1f + 0.38f * amplitude * (1f - eased)) else TextUnit.Unspecified,
-                baselineShift = if (shiftEm != 0f) BaselineShift(shiftEm) else null
-            )
-            if ((fade && eased < 0.999f) || pop || shiftEm != 0f) {
-                addStyle(style, start + j, start + j + 1)
+        append(this@withCharAnims)
+        for (batch in batches) {
+            val elapsed = nowNanos - batch.startNanos
+            if (elapsed >= batch.durationNanos || elapsed < 0L) continue
+            val globalProgress = (elapsed.toFloat() / batch.durationNanos).coerceIn(0f, 1f)
+            for (j in 0 until batch.count) {
+                val idx = batch.start + j
+                if (idx < 0 || idx >= length) continue
+                val delay = if (batch.count <= 1) 0f else stagger * j / (batch.count - 1)
+                val t = ((globalProgress - delay) / span).coerceIn(0f, 1f)
+                val eased = easeOutCubic(t)
+                var shiftEm = 0f
+                if (rise) {
+                    shiftEm += (easeOutBack(t) - 1f) * 0.32f * amplitude
+                }
+                if (bounce) {
+                    shiftEm += kotlin.math.sin(Math.PI.toFloat() * t) * 0.22f * amplitude
+                }
+                val style = SpanStyle(
+                    color = if (fade) baseColor.copy(alpha = baseColor.alpha * eased) else Color.Unspecified,
+                    fontSize = if (pop) baseSize * (1f + 0.38f * amplitude * (1f - eased)) else TextUnit.Unspecified,
+                    baselineShift = if (shiftEm != 0f) BaselineShift(shiftEm) else null
+                )
+                if ((fade && eased < 0.999f) || pop || shiftEm != 0f) {
+                    addStyle(style, idx, idx + 1)
+                }
             }
         }
     }

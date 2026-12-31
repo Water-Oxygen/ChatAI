@@ -268,6 +268,43 @@ class AppState(context: Context) {
         }
     }
 
+    /** 根据第一句话让模型自拟一个简短标题，失败时保留按首句截取的临时标题 */
+    private fun generateAutoTitle(model: ModelProfile, convId: String, placeholder: String, firstMessage: String) {
+        scope.launch {
+            try {
+                val prompt = buildString {
+                    append("请根据用户的第一句话，为这段对话拟一个简短、自然的标题，概括话题或意图。\n")
+                    append("要求：\n")
+                    append("1. 不超过 12 个汉字或 8 个英文单词；\n")
+                    append("2. 使用与用户消息相同的语言；\n")
+                    append("3. 如果只是问候或寒暄，就拟一个类似“简单问候”的标题；\n")
+                    append("4. 只输出标题本身，不要引号、标点、序号或任何解释。\n\n")
+                    append("用户的第一句话：\n")
+                    append(firstMessage.take(600))
+                }
+                val raw = ChatApi.complete(
+                    model.copy(thinkingEnabled = false),
+                    listOf(
+                        ChatTurn("system", "你是对话标题生成助手，只输出标题本身。"),
+                        ChatTurn("user", prompt)
+                    ),
+                    maxTokens = 80
+                )
+                val title = sanitizeGeneratedTitle(raw)
+                if (title.isBlank()) return@launch
+                val conv = conversations.firstOrNull { it.id == convId } ?: return@launch
+                if (conv.title == placeholder || conv.title.isBlank()) {
+                    updateConv(convId) { it.copy(title = title) }
+                    store.saveConversations(conversations)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // 自动标题失败不影响正常对话，保留临时标题
+            }
+        }
+    }
+
     private fun updateConv(id: String, transform: (Conversation) -> Conversation) {
         conversations = conversations.map { if (it.id == id) transform(it) else it }
     }
@@ -534,14 +571,18 @@ class AppState(context: Context) {
 
         val temp = tempMode
         val convId: String?
+        var autoTitleConvId: String? = null
+        var autoTitlePlaceholder: String? = null
+        val titleSource = content.ifBlank { files.firstOrNull()?.name.orEmpty() }
         if (temp) {
             tempMessages = tempMessages + userMsg
             convId = null
         } else {
             val active = activeConversation
             if (active == null) {
+                val placeholder = titleOf(titleSource, hasMedia)
                 val conv = Conversation(
-                    title = titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia),
+                    title = placeholder,
                     messages = listOf(userMsg),
                     persona = pendingPersona
                 )
@@ -551,17 +592,30 @@ class AppState(context: Context) {
                 store.saveActiveConversationId(conv.id)
                 store.saveConversations(conversations)
                 convId = conv.id
+                autoTitleConvId = conv.id
+                autoTitlePlaceholder = placeholder
             } else {
+                val firstMessage = active.messages.isEmpty() ||
+                    active.title.isBlank() ||
+                    active.title == "新对话" || active.title == "New chat"
+                val placeholder = if (firstMessage) titleOf(titleSource, hasMedia) else active.title
                 updateConv(active.id) {
                     it.copy(
                         messages = it.messages + userMsg,
                         updatedAt = System.currentTimeMillis(),
-                        title = if (it.messages.isEmpty() || (it.title == "新对话" || it.title == "New chat")) titleOf(content.ifBlank { files.firstOrNull()?.name.orEmpty() }, hasMedia) else it.title
+                        title = placeholder
                     )
                 }
                 convId = active.id
+                if (firstMessage) {
+                    autoTitleConvId = active.id
+                    autoTitlePlaceholder = placeholder
+                }
                 store.saveConversations(conversations)
             }
+        }
+        if (!temp && autoTitleConvId != null && autoTitlePlaceholder != null && titleSource.isNotBlank()) {
+            generateAutoTitle(model, autoTitleConvId, autoTitlePlaceholder, titleSource)
         }
         requestGeneration(model, temp, convId)
     }
@@ -1388,4 +1442,23 @@ class AppState(context: Context) {
         settings = keepAuto
         store.saveSettings(settings)
     }
+}
+
+/** 清理模型生成的标题：去掉“标题：”前缀、引号、首尾标点，并限制长度 */
+internal fun sanitizeGeneratedTitle(raw: String): String {
+    val prefix = Regex("^(标题|title)\\s*[:：]\\s*", RegexOption.IGNORE_CASE)
+    val quotes = charArrayOf('"', '“', '”', '「', '」', '《', '》', '`', '\'', '‘', '’', '*', '#', ' ')
+    val punct = charArrayOf('。', '.', '!', '！', '?', '？', '：', ':', ';', '；', ',', '，')
+    val line = raw.lineSequence()
+        .map { it.trim().replace(prefix, "") }
+        .map { rawLine ->
+            var t = rawLine.trim()
+            t = t.trimEnd(*punct).trim()
+            t = t.trim(*quotes).trim()
+            t = t.trimEnd(*punct).trim()
+            t.replace(Regex("\\s+"), " ").trim()
+        }
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
+    return line.take(24)
 }

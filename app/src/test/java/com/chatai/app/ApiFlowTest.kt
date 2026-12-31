@@ -130,6 +130,7 @@ class ApiFlowTest {
                     out.flush()
                 } else {
                     val content = when {
+                        first.contains("标题生成助手") -> "标题：\n「简单问候」"
                         first.contains("对话压缩助手") -> "用户住在杭州，使用一台安卓手机，喜欢简洁的回答。"
                         first.contains("联网搜索助手") || first.contains("搜索关键词助手") -> plannerReply?.invoke(
                             messages.optJSONObject(1)?.optString("content").orEmpty()
@@ -203,7 +204,9 @@ class ApiFlowTest {
             assertTrue("应收到深度思考: ${reply.reasoning}", reply.reasoning.contains("先想一想"))
             assertTrue(reply.durationMs > 0)
             assertEquals(null, reply.error)
-            assertEquals("你好，我住在杭州，用的是一台安卓手机".take(24), conv.title)
+            // 首句发送后由模型自拟标题（会清理“标题：”前缀与引号）
+            val titled = state.conversations[0]
+            assertEquals("简单问候", titled.title)
 
             // 2. 自动记忆提取
             val memories = state.memories
@@ -329,6 +332,13 @@ class ApiFlowTest {
         } finally {
             server.stop()
         }
+    }
+
+    @Test
+    fun sanitizeGeneratedTitleCleansOutput() {
+        assertEquals("简单问候", sanitizeGeneratedTitle("标题：\n「简单问候」。"))
+        assertEquals("Python 快速排序", sanitizeGeneratedTitle("Title: **Python 快速排序**"))
+        assertEquals("", sanitizeGeneratedTitle("标题：\n"))
     }
 
     @Test
