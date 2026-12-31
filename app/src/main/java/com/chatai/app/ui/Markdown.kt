@@ -254,27 +254,18 @@ internal class CharAnimItem(
 )
 
 /**
- * 逐字入场动画的调度状态：新到的字按顺序排队、每个字错开一小段时间依次开始，
- * 不打断前面还在播的字，也不会把已经显示过的字重新遮住（避免闪动）。
+ * 逐字入场动画的调度状态：新到的字全部按顺序排队、每个字错开一小段时间依次开始，
+ * 一个接一个连续入场，不并排、不截断、不跳字；也不会把已经显示过的字重新遮住（避免闪动）。
+ * 文字来得比动画快时，只把还在排队的字整体加密间隔，始终保证顺序和完整。
  * 这里只保存普通字段，由 Compose 侧的帧循环驱动，便于单元测试。
  */
 internal class CharAnimState {
     val items = ArrayList<CharAnimItem>()
     var prevPlain: String = ""
     var engaged: Boolean = false
-    var lastTickNanos: Long = -1L
 
     fun clear() {
         items.clear()
-    }
-
-    /** 已排到的最靠后的字开始时间；没有已排程的字时返回 Long.MIN_VALUE */
-    private fun plannedEnd(): Long {
-        var end = Long.MIN_VALUE
-        for (it in items) {
-            if (it.startNanos >= 0) end = maxOf(end, it.startNanos + it.staggerNanos)
-        }
-        return end
     }
 
     /**
@@ -308,31 +299,22 @@ internal class CharAnimState {
             clear()
             return
         }
-        // 模型输出太快、队列已经排到很后面时，这一批字直接显示，避免动画无限落后
-        val planned = plannedEnd()
-        if (planned > lastTickNanos && lastTickNanos > 0 &&
-            planned - lastTickNanos > TEXT_ANIM_MAX_BACKLOG_NANOS
-        ) return
-        val from = maxOf(prev.length, plain.length - TEXT_ANIM_MAX_CHARS)
-        val range = expandClusterRange(plain, from, plain.length)
+        // 追加的所有新字（按完整字簇）都按顺序登记，逐个入场；不截断、不跳字
+        val range = expandClusterRange(plain, prev.length, plain.length)
         var i = range.first
         while (i < plain.length && i <= range.last) {
-            items.add(CharAnimItem(i, durationNanos, staggerNanos))
+            // 同一个字簇只登记一次（分块恰好切在 emoji 中间时可能与前一项重叠）
+            if (items.none { it.index == i }) items.add(CharAnimItem(i, durationNanos, staggerNanos))
             i = nextClusterEnd(plain, i)
         }
-        // 控制同时在播的字数：超出的最早条目直接落地显示
-        while (items.size > TEXT_ANIM_MAX_CHARS * 2) items.removeAt(0)
     }
 
     /** 帧回调：给排队中的字依次分配开始时间、移除已播完的字；返回动画集合是否减少 */
     fun tick(now: Long): Boolean {
-        lastTickNanos = now
         var changed = false
-        val expired = items.any { it.startNanos >= 0 && now - it.startNanos >= it.durationNanos }
-        if (expired) {
-            items.removeAll { it.startNanos >= 0 && now - it.startNanos >= it.durationNanos }
-            changed = true
-        }
+        val before = items.size
+        items.removeAll { it.startNanos >= 0 && now - it.startNanos >= it.durationNanos }
+        if (items.size != before) changed = true
         var cursor = Long.MIN_VALUE
         for (it in items) {
             if (it.startNanos >= 0) cursor = maxOf(cursor, it.startNanos + it.staggerNanos)
@@ -342,6 +324,23 @@ internal class CharAnimState {
                 val start = if (cursor == Long.MIN_VALUE) now else maxOf(now, cursor)
                 it.startNanos = start
                 cursor = start + it.staggerNanos
+            }
+        }
+        // 文字来得太快、队列已经排到很后面时，只把还没开始的字整体加密间隔：
+        // 仍然严格按顺序一个一个开始（不并排、不丢字），只是不会再无限拖后
+        val pending = items.filter { it.startNanos > now }
+        if (pending.size > 1) {
+            val tail = pending.last().startNanos + pending.last().staggerNanos
+            val limit = now + TEXT_ANIM_MAX_BACKLOG_NANOS
+            if (tail > limit) {
+                val spacing = ((limit - now) / (pending.size + 1))
+                    .coerceAtLeast(TEXT_ANIM_MIN_STAGGER_NANOS)
+                // 已经开始的字不动，后面的从它之后继续逐个排开
+                val latestStarted = items.filter { it.startNanos in 0..now }.maxOfOrNull { it.startNanos }
+                val base = if (latestStarted == now) now + spacing else now
+                for ((idx, it) in pending.withIndex()) {
+                    it.startNanos = base + idx * spacing
+                }
             }
         }
         return changed
@@ -362,6 +361,7 @@ private const val TEXT_ANIM_BASE_MS = 380f
 private const val TEXT_ANIM_STAGGER_MS = 24f
 private const val TEXT_ANIM_MAX_CHARS = 10
 private const val TEXT_ANIM_MAX_BACKLOG_NANOS = 550_000_000L
+private const val TEXT_ANIM_MIN_STAGGER_NANOS = 2_000_000L
 
 private fun easeOutCubic(t: Float): Float {
     val x = 1f - t

@@ -160,24 +160,39 @@ class TextAnimTest {
     }
 
     @Test
-    fun backlogIsCappedWhenTextArrivesTooFast() {
+    fun everyNewCharIsRegisteredEvenWhenABigChunkArrives() {
+        val state = CharAnimState()
+        val dur = 380_000_000L
+        val stagger = 24_000_000L
+        val chunk = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸"
+        state.sync(chunk, streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
+        // 一次来 20 个字，全部都要播动画，不能只留末尾几个
+        assertEquals((0 until chunk.length).toList(), state.items.map { it.index })
+    }
+
+    @Test
+    fun fastTextKeepsEveryCharInOrderWithoutDroppingAny() {
         val state = CharAnimState()
         val dur = 380_000_000L
         val stagger = 24_000_000L
         val t0 = 1_000_000_000L
         var text = ""
-        // 每帧都来 4 个字，远快于逐字排程，队列不能被无限拖长
-        var expected = 0
+        // 每帧都来 4 个字，远快于逐字排程：不能丢字，也不能并排同时开始
         repeat(12) { round ->
             text += "abcd"
             state.sync(text, streaming = true, modes = setOf("fade"), durationNanos = dur, staggerNanos = stagger)
             state.tick(t0 + round * 16_000_000L)
-            expected++
         }
-        assertTrue("排队中的条目应被限制", state.items.size <= 20)
-        val last = state.items.maxOf { it.startNanos }
-        assertTrue("最后一字不会排到很久以后", last <= t0 + 12 * 16_000_000L + 600_000_000L)
-        assertTrue(expected > 0)
+        // 所有 48 个字都还在排队或播放中，一个都不少
+        assertEquals((0 until 48).toList(), state.items.map { it.index })
+        // 开始时间严格递增，始终是一个接一个
+        val starts = state.items.map { it.startNanos }
+        for (i in 1 until starts.size) assertTrue("第 $i 个字应排在前一个字之后", starts[i] > starts[i - 1])
+        // 队列不会无限拖后：最后一个字不会排到很久以后
+        assertTrue("最后一字不会排到很久以后", starts.last() <= t0 + 12 * 16_000_000L + 600_000_000L)
+        // 全部都会播完并清理
+        state.tick(starts.last() + dur + 1)
+        assertTrue(state.items.isEmpty())
     }
 
     @Test
