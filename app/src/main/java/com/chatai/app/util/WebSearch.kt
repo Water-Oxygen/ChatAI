@@ -4,6 +4,7 @@ import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -27,56 +28,86 @@ object WebSearch {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    /** 同时查询必应和百度，交替合并去重后返回；中文查询优先百度，英文查询优先必应 */
-    suspend fun search(query: String, limit: Int = 5): List<Result> = withContext(Dispatchers.IO) {
+    private data class SourceOutcome(
+        val name: String,
+        val results: List<Result>,
+        val rawCount: Int,
+        val dropped: Int,
+        val error: Throwable?
+    )
+
+    /**
+     * 同时查询搜狗、百度、必应，过滤掉官网首页/导航页等无效结果后交替合并去重；
+     * 中文查询优先搜狗、百度，英文查询优先必应。
+     */
+    suspend fun search(query: String, limit: Int = 5, onDiagnostic: ((String) -> Unit)? = null): List<Result> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        var bingError: Throwable? = null
-        var baiduError: Throwable? = null
-        var bingOk = false
-        var baiduOk = false
-        val bingDeferred = async {
-            try {
-                val r = searchBing(q, limit * 2)
-                bingOk = true
-                r
+        val rawLimit = 20
+        suspend fun runSource(name: String, block: () -> List<Result>): SourceOutcome {
+            return try {
+                val raw = block()
+                val kept = rankResults(raw.filter { isUsefulResult(it.url) })
+                SourceOutcome(name, kept, raw.size, raw.size - kept.size, null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                bingError = e
-                emptyList()
+                SourceOutcome(name, emptyList(), 0, 0, e)
             }
         }
-        val baiduDeferred = async {
-            try {
-                val r = searchBaidu(q, limit * 2)
-                baiduOk = true
-                r
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                baiduError = e
-                emptyList()
+        coroutineScope {
+            val bingDeferred = async { runSource("必应") { searchBing(q, rawLimit) } }
+            val baiduDeferred = async { runSource("百度") { searchBaidu(q, rawLimit) } }
+            val sogouDeferred = async { runSource("搜狗") { searchSogou(q, rawLimit) } }
+            val bing = bingDeferred.await()
+            val baidu = baiduDeferred.await()
+            val sogou = sogouDeferred.await()
+            val outcomes = listOf(bing, baidu, sogou)
+            onDiagnostic?.invoke(
+                outcomes.joinToString("；") { o ->
+                    if (o.error != null) {
+                        "${o.name} 失败（${o.error.message ?: o.error.javaClass.simpleName}）"
+                    } else {
+                        "${o.name} 原始 ${o.rawCount} 条/有效 ${o.results.size} 条" +
+                            if (o.dropped > 0) "（过滤 ${o.dropped} 条导航页）" else ""
+                    }
+                }
+            )
+            if (outcomes.all { it.error != null }) {
+                throw IllegalStateException(describeError(outcomes.firstOrNull()?.error))
             }
+            val chinese = q.any { it.code in 0x4E00..0x9FFF }
+            val ordered = if (chinese) {
+                listOf(sogou.results, baidu.results, bing.results)
+            } else {
+                listOf(bing.results, sogou.results, baidu.results)
+            }
+            mergeSources(ordered, limit)
         }
-        val bing = bingDeferred.await()
-        val baidu = baiduDeferred.await()
-        if (!bingOk && !baiduOk) {
-            throw IllegalStateException(describeError(bingError ?: baiduError))
-        }
-        val chinese = q.any { it.code in 0x4E00..0x9FFF }
-        if (chinese) mergeSources(baidu, bing, limit) else mergeSources(bing, baidu, limit)
     }
 
-    /** 必应搜索：国内网络访问 www.bing.com 会 302 到 cn.bing.com，优先直连 cn，失败或无结果再试 www */
+    /** 必应搜索：优先使用 RSS 输出拿到干净的结构化结果，失败再解析普通网页；国内会 302 到 cn.bing.com，优先直连 */
     private fun searchBing(q: String, limit: Int): List<Result> {
-        val path = "/search?q=" + URLEncoder.encode(q, "UTF-8") +
-            "&mkt=zh-CN&setlang=zh-Hans&count=10"
+        val query = "q=" + URLEncoder.encode(q, "UTF-8") + "&mkt=zh-CN&setlang=zh-Hans"
         var lastError: Throwable? = null
         var gotResponse = false
         for (host in listOf("https://cn.bing.com", "https://www.bing.com")) {
             try {
-                val html = httpGet(host + path, connectTimeout = 12_000, readTimeout = 15_000, maxBytes = 800_000).text
+                val rss = httpGet(
+                    "$host/search?$query&format=rss&count=20",
+                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 800_000
+                ).text
+                gotResponse = true
+                val results = parseBingRss(rss, limit)
+                if (results.isNotEmpty()) return results
+            } catch (e: Throwable) {
+                lastError = e
+            }
+            try {
+                val html = httpGet(
+                    "$host/search?$query&count=10",
+                    connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 800_000
+                ).text
                 gotResponse = true
                 val results = parse(html, limit)
                 if (results.isNotEmpty()) return results
@@ -90,13 +121,71 @@ object WebSearch {
 
     /** 百度搜索：结果更贴近中文资讯与讨论，用来补充必应结果 */
     private fun searchBaidu(q: String, limit: Int): List<Result> {
-        val url = "https://www.baidu.com/s?wd=" + URLEncoder.encode(q, "UTF-8") + "&rn=10&ie=utf-8"
-        val page = httpGet(url, connectTimeout = 12_000, readTimeout = 15_000, maxBytes = 3_000_000)
+        val url = "https://www.baidu.com/s?wd=" + URLEncoder.encode(q, "UTF-8") + "&rn=20&ie=utf-8"
+        val page = httpGet(url, connectTimeout = 10_000, readTimeout = 14_000, maxBytes = 3_000_000)
         return parseBaidu(page.text, limit)
     }
 
-    /** 交替合并两个来源的结果并去重，保证来源多样 */
-    private fun mergeSources(primary: List<Result>, secondary: List<Result>, limit: Int): List<Result> {
+    /** 搜狗搜索：对中文长尾词效果较好，作为第三来源；触发验证码时直接返回空结果 */
+    private fun searchSogou(q: String, limit: Int): List<Result> {
+        val url = "https://www.sogou.com/web?query=" + URLEncoder.encode(q, "UTF-8")
+        val page = httpGet(url, connectTimeout = 8_000, readTimeout = 12_000, maxBytes = 1_200_000)
+        val title = Regex("<title[^>]*>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
+            .find(page.text)?.groupValues?.getOrNull(1).orEmpty()
+        if (title.contains("验证码") || title.contains("captcha", true) || page.text.contains("antispider")) {
+            return emptyList()
+        }
+        return parseSogou(page.text, limit)
+    }
+
+    /** 官网首页、商城、搜索列表、账户、客服中心等没有具体内容的导航页 */
+    private val NAV_SEGMENTS = setOf(
+        "about", "aboutus", "company", "contact", "contactus", "privacy", "terms", "legal",
+        "shop", "store", "mall", "buy", "cart", "checkout", "search", "category", "categories",
+        "login", "signin", "signup", "register", "account", "accounts", "passport",
+        "member", "members", "profile", "download", "downloads", "compare", "aptitude",
+        "help", "faq", "service", "services"
+    )
+    private val SUPPORT_DOC_SEGMENTS = setOf("kb", "article", "articles", "guide", "doc", "docs", "hc")
+    private val INDEX_FILE = Regex("(index|default|home)\\.(html?|php|aspx|jsp)$")
+    private val ACCOUNT_SUFFIX = Regex(".+-(account|accounts|login|signin)$")
+    private val DOC_ID = Regex("[a-z]{1,3}\\d{3,}")
+
+    /** 判断搜索结果是否是具体内容页，过滤掉品牌官网首页、商城/分类/搜索列表、账户、客服中心等导航页 */
+    internal fun isUsefulResult(url: String): Boolean {
+        val u = runCatching { URL(url) }.getOrNull() ?: return false
+        val host = u.host?.lowercase().orEmpty()
+        if (host.isEmpty()) return false
+        val path = u.path.orEmpty().trimEnd('/').lowercase()
+        if (path.isEmpty()) return false
+        val segs = path.split('/').filter { it.isNotEmpty() }
+        if (segs.isEmpty()) return false
+        if (INDEX_FILE.containsMatchIn(segs.last())) return false
+        for (s in segs) {
+            if (s in NAV_SEGMENTS || ACCOUNT_SUFFIX.matches(s)) return false
+        }
+        if (host.startsWith("account.") || host.startsWith("passport.") || host.startsWith("login.") ||
+            host.startsWith("store.") || host == "music.apple.com" || host == "apps.microsoft.com"
+        ) return false
+        if (host == "support.apple.com" || host == "support.microsoft.com" || host == "fuwu.mi.com") {
+            val isDoc = segs.first() in SUPPORT_DOC_SEGMENTS || DOC_ID.matches(segs.last())
+            if (segs.size <= 2 && !isDoc) return false
+        }
+        return true
+    }
+
+    /** 只有一级路径且没有查询参数的页面多为产品/栏目首页，内容通常不具体，排序时放到最后 */
+    private fun isShallowHub(url: String): Boolean {
+        val u = runCatching { URL(url) }.getOrNull() ?: return false
+        val segs = u.path.orEmpty().split('/').filter { it.isNotEmpty() }
+        return segs.size <= 1 && u.query.isNullOrBlank()
+    }
+
+    private fun rankResults(results: List<Result>): List<Result> =
+        results.sortedBy { if (isShallowHub(it.url)) 1 else 0 }
+
+    /** 多个来源按名次交替合并并去重，保证来源多样 */
+    private fun mergeSources(sources: List<List<Result>>, limit: Int): List<Result> {
         val out = mutableListOf<Result>()
         val seen = mutableSetOf<String>()
         fun add(r: Result) {
@@ -104,16 +193,13 @@ object WebSearch {
             val key = r.url.trim().trimEnd('/')
             if (key.startsWith("http") && seen.add(key)) out.add(r)
         }
-        val a = primary.iterator()
-        val b = secondary.iterator()
-        var turn = 0
-        while (out.size < limit && (a.hasNext() || b.hasNext())) {
-            if (turn % 2 == 0) {
-                if (a.hasNext()) add(a.next()) else if (b.hasNext()) add(b.next())
-            } else {
-                if (b.hasNext()) add(b.next()) else if (a.hasNext()) add(a.next())
+        val max = sources.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until max) {
+            for (s in sources) {
+                if (i < s.size) add(s[i])
+                if (out.size >= limit) break
             }
-            turn++
+            if (out.size >= limit) break
         }
         return out
     }
@@ -212,6 +298,68 @@ object WebSearch {
             val snippet = clean(p?.groupValues?.getOrNull(1).orEmpty())
             out.add(Result(title.take(160), url, snippet.take(320)))
             if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun readRssTag(item: String, name: String): String {
+        val m = Regex("<$name>([\\s\\S]*?)</$name>").find(item) ?: return ""
+        return m.groupValues[1].trim().removePrefix("<![CDATA[").removeSuffix("]]>").trim()
+    }
+
+    private fun plainText(raw: String): String =
+        decodeEntities(raw)
+            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
+            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** 解析必应 RSS 结果：<item> 里是干净的 title / link / description */
+    internal fun parseBingRss(xml: String, limit: Int = 10): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        for (m in Regex("<item>([\\s\\S]*?)</item>").findAll(xml)) {
+            val item = m.groupValues[1]
+            val title = plainText(readRssTag(item, "title"))
+            val link = decodeEntities(readRssTag(item, "link")).trim()
+            if (title.isEmpty() || !link.startsWith("http")) continue
+            if (link.contains("bing.com") || link.contains("microsoft.com")) continue
+            if (!seen.add(link.trimEnd('/'))) continue
+            val desc = plainText(readRssTag(item, "description"))
+            out.add(Result(title.take(160), link, desc.take(320)))
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    /** 解析搜狗搜索结果页：标题在 h3 中，外层链接的 url 参数是编码后的真实地址，摘要在正文 div 里 */
+    internal fun parseSogou(html: String, limit: Int = 5): List<Result> {
+        val out = mutableListOf<Result>()
+        val seen = mutableSetOf<String>()
+        val h3s = Regex("<h3[^>]*>([\\s\\S]*?)</h3>", RegexOption.IGNORE_CASE).findAll(html).toList()
+        for (m in h3s) {
+            if (out.size >= limit) break
+            val title = clean(m.groupValues[1])
+            if (title.length < 4 || title == "大家还在搜" || title == "相关搜索") continue
+            val before = html.substring(maxOf(0, m.range.first - 4000), m.range.first)
+            val aStart = before.lastIndexOf("<a ")
+            if (aStart < 0) continue
+            val anchor = before.substring(aStart)
+            val href = Regex("href=\"([^\"]+)\"").find(anchor)?.groupValues?.getOrNull(1)
+                ?.replace("&amp;", "&") ?: continue
+            val encoded = Regex("[?&;]url=([^&\"]+)").find(href)?.groupValues?.getOrNull(1) ?: continue
+            val url = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrNull() ?: continue
+            if (!url.startsWith("http")) continue
+            if (url.contains("sogou.com") || url.contains("sogoucdn.com")) continue
+            if (!seen.add(url.trimEnd('/'))) continue
+            val after = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 1 + 4000))
+            val textDiv = Regex(
+                "<div[^>]*class=\"[^\"]*(?:text__saText|sa-text-r-|c-abstract)[^\"]*\"[^>]*>([\\s\\S]*?)</div>",
+                RegexOption.IGNORE_CASE
+            ).find(after)
+            val snippet = clean(textDiv?.groupValues?.getOrNull(1).orEmpty()).take(320)
+            out.add(Result(title.take(160), url, snippet))
         }
         return out
     }
@@ -356,8 +504,15 @@ object WebSearch {
             .replace(Regex("^[「『\"“'《\\[]+|[」』\"”'》\\]]+$"), "")
             .trim()
 
-        fun addKeyword(q: String) {
-            if (q.isEmpty() || q.contains('。') || q.length > 60) return
+        fun addKeyword(raw: String) {
+            var q = raw.trim()
+            if (q.isEmpty() || q.contains('。')) return
+            // 中文关键词堆砌多个并列词时，搜索引擎会当作品牌词只返回官网首页，这里收敛为前几个核心词
+            if (q.any { it.code in 0x4E00..0x9FFF }) {
+                val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (tokens.size > 4) q = tokens.take(4).joinToString(" ")
+            }
+            if (q.length > 40) return
             if (keywords.none { it.equals(q, ignoreCase = true) } && keywords.size < 3) keywords.add(q)
         }
 

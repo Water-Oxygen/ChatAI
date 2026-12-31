@@ -105,9 +105,11 @@ class AppState(context: Context) {
     private var searchJob: Job? = null
     private var searchSeq = 0
 
-    /** 实际执行网页搜索的函数，默认走必应；测试时可替换 */
+    /** 实际执行网页搜索的函数，默认走搜狗、百度、必应三个来源；测试时可替换 */
     internal var searchExecutor: suspend (String, Int) -> List<WebSearch.Result> =
-        { query, limit -> WebSearch.search(query, limit) }
+        { query, limit ->
+            WebSearch.search(query, limit) { info -> logDiag("搜索来源", "$query => $info") }
+        }
 
     /** 抓取网页正文的函数，默认走必应结果的网页；测试时可替换 */
     internal var pageFetcher: suspend (String, Int) -> String? =
@@ -654,7 +656,10 @@ class AppState(context: Context) {
             append("用户当前问题：").append(question.take(500))
         }
         val system = "你是联网搜索助手。请判断：要准确回答用户当前问题，是否需要联网搜索最新信息或你自己不确定的信息。" +
-            "需要搜索时，根据问题与对话上下文提炼 1 到 3 组最适合在网上搜索的关键词，追问时补全指代对象，不要照抄原句，涉及国外产品、人物或事件时优先使用英文关键词；" +
+            "需要搜索时，根据问题与对话上下文提炼 1 到 3 组搜索关键词，追问时补全指代对象，不要照抄原句。" +
+            "关键词必须像真人在搜索框里输入的简短查询，一般 2 到 5 个词、不超过 20 个字，只保留「核心对象 + 一两个限定词」，例如「iPhone 15 参数」「iPhone 15 评测 续航」「小米 17 Pro Max 参数」；" +
+            "绝对不要把多个并列名词堆成很长一串（反例：「Apple iPhone 15 技术规格 屏幕 芯片 摄像头 电池」，这种堆砌会被搜索引擎当作品牌词，只返回官网首页），也不要加「官方」「官网」这类词；" +
+            "涉及国外产品、人物或事件时可以用简短英文关键词（如「iPhone 15 specs」），也可以中英结合，但不要同时重复品牌的中英文名称；" +
             "并判断是否需要打开搜索结果中的网页阅读正文：问题涉及新闻、具体数据、教程步骤、原文细节、对比评测或需要准确引用时填「需要」，" +
             "只需简单事实、常识或看搜索摘要就能回答时填「不需要」。" +
             "严格按以下格式输出，不要编号、引号、解释或输出其他内容：\n" +
@@ -766,7 +771,9 @@ class AppState(context: Context) {
                     } else {
                         logDiag(
                             "搜索",
-                            "「$q」返回 ${results.size} 条：" + results.joinToString("；") { "${it.title} | ${it.url}" }
+                            "「$q」返回 ${results.size} 条：" + results.joinToString("；") {
+                                "${it.title} | ${it.url}" + if (it.snippet.isNotBlank()) " | ${it.snippet.take(80)}" else ""
+                            }
                         )
                         results.forEach { r -> if (seen.add(r.url)) all.add(r) }
                     }

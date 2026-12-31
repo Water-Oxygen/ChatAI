@@ -86,6 +86,97 @@ class WebSearchTest {
     }
 
     @Test
+    fun navigationalPagesAreFilteredOut() {
+        // 品牌官网首页、商城、分类/搜索列表、账户、客服中心等导航页都不应作为搜索结果
+        val junk = listOf(
+            "https://www.apple.com.cn/",
+            "https://www.apple.com/",
+            "https://mi.cn/",
+            "https://www.xiaomiev.com/",
+            "https://www.mi.com/about/index.html",
+            "https://www.mi.com/shop/aptitude/list?id=1",
+            "https://m.buy.mi.com/search",
+            "https://m.mi.com/category",
+            "https://www.apple.com.cn/iphone/compare/",
+            "https://support.apple.com/zh-cn",
+            "https://support.apple.com/zh-cn/apple-account",
+            "https://support.apple.com/zh-cn/iphone",
+            "https://account.xiaomi.com/pass/serviceLogin?_locale=zh_CN",
+            "https://i.mi.com/?_locale=zh_CN",
+            "https://fuwu.mi.com/",
+            "https://p.www.xiaomi.com/open/index.html",
+            "https://music.apple.com/cn/new"
+        )
+        junk.forEach { assertFalse("导航页应被过滤：$it", WebSearch.isUsefulResult(it)) }
+
+        // 具体的参数页、文章、评测等应保留
+        val useful = listOf(
+            "https://www.mi.com/prod/xiaomi-17-pro-max/specs",
+            "https://support.apple.com/kb/SP807?locale=zh_CN",
+            "https://baike.baidu.com/item/%E5%B0%8F%E7%B1%B317%20Pro%20Max/66763908",
+            "https://detail.zol.com.cn/2143/2142375/param.shtml",
+            "https://zhuanlan.zhihu.com/p/417034557",
+            "https://news.qq.com/rain/a/20261104A02VO700",
+            "https://baijiahao.baidu.com/s?id=1844114509866088740"
+        )
+        useful.forEach { assertTrue("内容页应保留：$it", WebSearch.isUsefulResult(it)) }
+    }
+
+    @Test
+    fun parseBingRssExtractsStructuredResults() {
+        val xml = """
+            <rss><channel>
+              <item>
+                <title>Xiaomi 17 Pro Max</title>
+                <link>https://www.mi.com/prod/xiaomi-17-pro-max/specs</link>
+                <description>&lt;b&gt;小米&lt;/b&gt; 17 Pro Max 参数：屏幕 6.9 英寸，电池 7500mAh。</description>
+              </item>
+              <item>
+                <title>小米 17 Pro Max 评测</title>
+                <link>https://example.com/review?id=1&amp;from=bing</link>
+                <description><![CDATA[实测续航与相机表现]]></description>
+              </item>
+            </channel></rss>
+        """.trimIndent()
+        val results = WebSearch.parseBingRss(xml, 5)
+        assertEquals(2, results.size)
+        assertEquals("Xiaomi 17 Pro Max", results[0].title)
+        assertEquals("https://www.mi.com/prod/xiaomi-17-pro-max/specs", results[0].url)
+        assertTrue(results[0].snippet.contains("电池 7500mAh"))
+        assertFalse(results[0].snippet.contains("<b>"))
+        assertEquals("https://example.com/review?id=1&from=bing", results[1].url)
+        assertEquals("实测续航与相机表现", results[1].snippet)
+    }
+
+    @Test
+    fun parseSogouExtractsRealUrlAndSnippet() {
+        val html = """
+            <div class="vrwrap">
+              <a href="./id=1/keyword=x/tc?rcer=x&amp;title=x&amp;url=https%3A%2F%2Fwww.mi.com%2Fprod%2Fxiaomi-17-pro-max%2Fspecs&amp;vrid=1" class="link">
+                <h3 class="title"><span><em>小米</em> 17 Pro Max 参数</span></h3>
+              </a>
+              <div class="card_normal_result__content"><a href="..."><div class="text__saText_545b sa-color"><div class="">小米 17 Pro Max 详细参数：屏幕 6.9 英寸，电池 7500mAh。</div></div></a></div>
+            </div>
+            <h3>大家还在搜</h3>
+        """.trimIndent()
+        val results = WebSearch.parseSogou(html, 5)
+        assertEquals(1, results.size)
+        assertEquals("小米 17 Pro Max 参数", results[0].title)
+        assertEquals("https://www.mi.com/prod/xiaomi-17-pro-max/specs", results[0].url)
+        assertTrue(results[0].snippet.contains("7500mAh"))
+    }
+
+    @Test
+    fun parseDecisionShortensStuffedKeywords() {
+        val d = WebSearch.parseDecision(
+            "搜索：需要\n关键词：Apple iPhone 15 技术规格 屏幕 芯片 摄像头 电池\n关键词：iPhone 15 评测 续航\n打开网页：需要",
+            "原话"
+        )
+        assertTrue(d.needSearch)
+        assertEquals(listOf("Apple iPhone 15 技术规格", "iPhone 15 评测 续航"), d.queries)
+    }
+
+    @Test
     fun htmlToTextPrefersMainContent() {
         val html = "<html><body><header>顶部导航 首页 产品 购买</header><main><h1>标题</h1><p>正文段落一，介绍产品的主要特点。</p><p>正文段落二，补充更多细节信息。</p></main><footer>页脚版权</footer></body></html>"
         val text = WebSearch.htmlToText(html)
