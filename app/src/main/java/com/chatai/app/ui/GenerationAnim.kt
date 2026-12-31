@@ -52,8 +52,12 @@ data class TextAnimOption(val id: String, val label: String)
 val TextAnimOptions = listOf(
     TextAnimOption("fade", "textanim.fade.label"),
     TextAnimOption("rise", "textanim.rise.label"),
+    TextAnimOption("slide", "textanim.slide.label"),
     TextAnimOption("pop", "textanim.pop.label"),
-    TextAnimOption("bounce", "textanim.bounce.label")
+    TextAnimOption("bounce", "textanim.bounce.label"),
+    TextAnimOption("rotate", "textanim.rotate.label"),
+    TextAnimOption("jelly", "textanim.jelly.label"),
+    TextAnimOption("flip", "textanim.flip.label")
 )
 
 fun genAnimLabel(id: String): String =
